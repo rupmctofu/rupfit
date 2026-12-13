@@ -22,7 +22,10 @@
  *    hole the server answers with `null value in column ... violates not-null
  *    constraint` — the owner's very first sync failure. Such a row is kept out of the
  *    payload and named in `error` instead; the op stays queued with a failure that
- *    points at the device (`odd/tasks/sync-failure-diagnosis.md` T2, S6).
+ *    points at the device (`odd/tasks/sync-failure-diagnosis.md` T2, S6). The same holds
+ *    for a `delete` op that carries none of the values of the row it deletes (S25): the
+ *    payload would be `{id, user_id, rev, deleted_at}` alone, which every `not null`
+ *    column in the table refuses.
  *
  * It takes the client as a constructor argument and never imports the singleton
  * (`./client`) — a test hands it a stub, and the app hands it the one configured client.
@@ -36,6 +39,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../../supabase/types';
 import {
   errorMessage,
+  missingDeleteValues,
   type PullOutcome,
   type PushOutcome,
   type PushRow,
@@ -424,6 +428,12 @@ function withheldReason(
   row: PushRow,
   withheld: ReadonlyMap<string, string>,
 ): string | null {
+  // S25: a deletion that lost the values of the row it deletes is the whole row's defect,
+  // not each of its links — the payload would have a hole in every column at once.
+  if (row.op === 'delete' && !carriesRowValues(table, row)) {
+    return missingDeleteValues(row.rowId);
+  }
+
   for (const [key, parent] of Object.entries(PARENT_OF)) {
     if (!key.startsWith(`${table}.`)) continue;
     const field = key.slice(table.length + 1);
@@ -443,6 +453,17 @@ function withheldReason(
 /** The sentence the card shows for a row this device cannot express. */
 function ownDefect(rowId: string, field: string): string {
   return `${rowId} has no ${field}, so the cloud would reject it: not sent`;
+}
+
+/**
+ * Whether a row carries a value in any column of its own table (S25).
+ *
+ * A `delete` is encoded from the values its op carries — the local row is already removed
+ * — so an op queued without them arrives here as nothing but `{id, rev, deleted_at}`.
+ * Every table has at least two columns, so "no column has a value" cannot be a real row.
+ */
+function carriesRowValues(table: SyncTable, row: PushRow): boolean {
+  return Object.keys(COLUMNS[table]).some((field) => row.values[field] !== undefined);
 }
 
 /** `{ table: rows }` in first-seen order, which is the push order the caller chose. */

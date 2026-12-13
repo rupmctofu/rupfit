@@ -33,6 +33,7 @@ import {
   errorMessage,
   isAppendOnly,
   sameContent,
+  missingDeleteValues,
   type ApplyChange,
   type LocalStorePort,
   type OpResult,
@@ -155,13 +156,23 @@ function decide(table: SyncTable, local: SyncRowVersion | null, remote: RemoteRo
   };
 }
 
-/** The op as a remote row: the local values, plus the soft delete when it is one. */
+/**
+ * The op as a remote row: the local values, plus the soft delete when it is one.
+ *
+ * A deletion is pushed with the row it deletes (S21 of `odd/tasks/sync-failure-diagnosis.md`
+ * T7). `deleteStamped` removes the row and stamps its values on the op it queues, so a
+ * delete whose row is already gone still sends a complete row: `sessions.scheduled_date`
+ * and `session_exercises.session_date` are `not null` with no default, and a payload of
+ * `{id, user_id, rev, deleted_at}` alone is refused exactly as the insert was before T2.
+ * The local row, when there is one, still wins — it is the newer truth.
+ */
 function pushRowOf(
   op: OutboxOp,
   local: SyncRowVersion | null,
   isoNow: string,
 ): PushRow {
-  const values: Record<string, unknown> = { ...(local?.values ?? {}), id: op.rowId, rev: op.rev };
+  const carried = local?.values ?? (op.op === 'delete' ? op.values : undefined) ?? {};
+  const values: Record<string, unknown> = { ...carried, id: op.rowId, rev: op.rev };
   if (op.op === 'delete') {
     // A delete is an update that sets `deleted_at` (docs/cloud-sync.md §2). The row is
     // never removed, on either side: a device that was offline for a week has to learn
@@ -303,6 +314,12 @@ export class SyncService {
 
       const rows: PushRow[] = [];
       const broken: { readonly id: string; readonly op: OutboxOp; readonly reason: string }[] = [];
+      /**
+       * S25: deletions this device cannot express and never asks the cloud about — the row
+       * is gone and the op carries none of its values, so every payload would be refused.
+       */
+      const valueless: { readonly id: string; readonly op: OutboxOp; readonly reason: string }[] =
+        [];
       const isoNow = new Date(this.now()).toISOString();
 
       for (const op of batch) {
@@ -319,7 +336,22 @@ export class SyncService {
           broken.push({ id: op.id, op, reason: 'row-missing' });
           continue;
         }
+        if (local === null && op.op === 'delete' && op.values === undefined) {
+          // S25: queued by a build that did not carry the values (or by a path that lost
+          // them). Nothing local can reconstruct them — the row is already removed — so
+          // the cloud is not asked: a rejection would burn five attempts on a fact this
+          // device already knows. The op keeps its place and its counter, because no
+          // server said anything; the card names the row in this device's own words.
+          valueless.push({ id: op.id, op, reason: missingDeleteValues(op.rowId) });
+          continue;
+        }
         rows.push(pushRowOf(op, local, isoNow));
+      }
+
+      if (valueless.length > 0) {
+        for (const entry of valueless) {
+          failures.push({ stage: 'queue', table: entry.op.table, message: entry.reason });
+        }
       }
 
       if (broken.length > 0) {

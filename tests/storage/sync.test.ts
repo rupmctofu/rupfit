@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createStorage,
   DB_NAME,
+  deleteSessionConfirmation,
   isStorageError,
   META_KEYS,
   OUTBOX_OP_PREFIX,
@@ -481,11 +482,16 @@ describe('T3 the queue op commits with the row', () => {
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 
-/** The not-null columns of the tables a session aggregate touches. */
+/**
+ * The not-null columns of the tables a session aggregate touches, plus the flat one T7
+ * uses — all read from the migrations, none of them defaulted (`exercises`:
+ * `supabase/migrations/20261109120500_exercises.sql:10-19`).
+ */
 const NOT_NULL: Readonly<Record<string, readonly string[]>> = {
   sessions: ['scheduled_date'],
   session_exercises: ['session_id', 'session_date'],
   sets: ['exercise_session_id', 'session_id'],
+  exercises: ['name', 'primary_muscle', 'pattern', 'equipment'],
 };
 
 /**
@@ -1580,5 +1586,224 @@ describe('T6/S18 a capped parent is offered again when a queued child needs it',
     // One restamp per link direction, through the same stamped write.
     expect(database.rows('sessions')[0]?.['rev']).toBe(capped.rev + 1);
     expect(result.pushed).toBe(3);
+  });
+});
+
+/* ------------------------------------------------------------------ T7 / S21-S24 */
+
+/**
+ * The "left open" paragraph of `odd/tasks/sync-failure-diagnosis.md` and L12: after the
+ * inserts were cured (T2-T6), the first deletion the owner makes still leaves the device
+ * as an op with no values — `deleteStamped` removes the row and queues `{table, rowId,
+ * rev}` (`src/storage/sync.ts:205-230`), so the encoder has nothing to send but the id,
+ * the owner, the rev and the mark. `sessions.scheduled_date` is `bigint not null`, so the
+ * server answers exactly what it answered to the insert before T2.
+ *
+ * These tests are the same shape as T2's: queue a real deletion through the app-facing
+ * path, then read the payload a real push builds through the real encoder.
+ */
+describe('T7/S21 a deletion reaches the cloud with the row it deletes', () => {
+  it('sends the session aggregate with the values it had, then the mark', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const parent = session.exercises[0]!;
+    const confirmed = setRecord();
+    await storage.sessions.confirmSet(session.id, parent.id, confirmed);
+
+    // I-5, the owner's own path: flagged first, removed second.
+    await storage.sessions.markDeletionPending(session.id);
+    await storage.sessions.delete(session.id, {
+      confirmation: deleteSessionConfirmation(session.dayNameSnapshot),
+    });
+
+    // S23: it is gone from the device, with its sets — that part is not traded away.
+    expect(await storage.sessions.byId(session.id)).toBeUndefined();
+    expect(await storage.sessions.recent(10)).toEqual([]);
+    expect(await raw.count('sessions')).toBe(0);
+    expect(await raw.count('exerciseSessions')).toBe(0);
+    expect(await raw.count('sets')).toBe(0);
+
+    const queued = await storage.sync.queue().allOps();
+    expect(queued.map((op) => `${op.table}:${op.op}`).toSorted()).toEqual([
+      'session_exercises:delete',
+      'sessions:delete',
+      'sets:delete',
+    ]);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S21: nothing the schema requires is missing, so nothing is refused.
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+
+    // The session: every not-null column it held, plus the marker that says deleted.
+    const sessionRow = database.rows('sessions')[0];
+    expect(sessionRow).toMatchObject({
+      plan_day_id: session.planDayId,
+      day_name_snapshot: session.dayNameSnapshot,
+      scheduled_date: T0,
+    });
+    expect(typeof sessionRow?.['deleted_at']).toBe('string');
+
+    // The child: its two links, and the date it denormalises from its parent.
+    const exerciseRow = database.rows('session_exercises')[0];
+    expect(exerciseRow).toMatchObject({
+      session_id: `${USER_ID}:${session.id}`,
+      session_date: T0,
+      exercise_name_snapshot: parent.exerciseNameSnapshot,
+    });
+    expect(typeof exerciseRow?.['deleted_at']).toBe('string');
+
+    // The set: both parents, which is what `sets_exercise_session_fkey` checks.
+    const setRow = database.rows('sets')[0];
+    expect(setRow).toMatchObject({
+      exercise_session_id: `${USER_ID}:${parent.id}`,
+      session_id: `${USER_ID}:${session.id}`,
+      set_index: confirmed.index,
+      weight_kg: confirmed.weightKg,
+    });
+    expect(typeof setRow?.['deleted_at']).toBe('string');
+
+    // And it went as a deletion, not as an upsert that happens to carry a mark.
+    expect(result.pushed).toBe(3);
+    expect((await storage.sync.queue().allOps()).map((op) => op.id)).toEqual([]);
+  });
+
+  it('sends a deleted exercise with the values it had, not just its id', async () => {
+    const library = exercise({ name: 'Prensa' });
+    await storage.exercises.save(library);
+    await storage.exercises.remove(library.id);
+
+    // Local behaviour is what it was: the row is off the device and off every read.
+    expect(await storage.exercises.all()).toEqual([]);
+    expect(await storage.exercises.byId(library.id)).toBeUndefined();
+    expect(await raw.count('exercises')).toBe(0);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database);
+
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(result.pushed).toBe(1);
+
+    // S22, the flat table: `name`, `primary_muscle`, `pattern` and `equipment` are
+    // `not null` with no default, so this row is refused unless the values travel.
+    const row = database.rows('exercises')[0];
+    expect(row).toMatchObject({
+      name: 'Prensa',
+      primary_muscle: library.primaryMuscle,
+      pattern: library.pattern,
+      equipment: library.equipment,
+      load_increment_kg: library.loadIncrementKg,
+      is_custom: library.isCustom,
+      is_archived: library.isArchived,
+    });
+    expect(typeof row?.['deleted_at']).toBe('string');
+  });
+
+  it('settles: the acknowledged deletion leaves nothing queued and the next pass writes nothing', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    await storage.sessions.confirmSet(session.id, session.exercises[0]!.id, setRecord());
+    await storage.sessions.markDeletionPending(session.id);
+    await storage.sessions.delete(session.id, {
+      confirmation: deleteSessionConfirmation(session.dayNameSnapshot),
+    });
+
+    const database = new FakePostgres();
+    expect((await pushTo(database, { repair: true })).failures).toEqual([]);
+    expect(await storage.sync.queue().allOps()).toEqual([]);
+
+    // S23: a second pass has nothing to offer and nothing to write.
+    clock = days(1);
+    const second = new FakePostgres();
+    const again = await pushTo(second, { repair: true });
+
+    expect(again.pushed).toBe(0);
+    expect(again.failures).toEqual([]);
+    expect(second.upserts).toEqual([]);
+    expect(await storage.sync.queue().allOps()).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ T7 / S25 */
+
+/**
+ * The same class of bug, one layer up: a deletion queued **without** the values it
+ * deletes. That is what every build up to `1d8c8e2` wrote (`src/storage/sync.ts:205-230`
+ * before T7), so the owner's device holds such ops the day this ships — and any future
+ * path that loses the snapshot produces another one. Sending it asks the cloud to accept a
+ * row with a hole in every `not null` column: five rejections, then an op that sits in the
+ * queue for good. Withholding names it in this device's words instead.
+ */
+describe('T7/S25 a deletion with no values is withheld, never sent into a rejection', () => {
+  /** An op exactly as the shipped build queued it: no values, and the row already gone. */
+  async function queueValuelessDeletion(rowId: string): Promise<PendingSyncOp> {
+    const op = pendingOp({ table: 'sessions', rowId, op: 'delete', rev: 3, at: T0 });
+    await storage.sync.queue().putOps([op]);
+    return op;
+  }
+
+  it('names the row with a local sentence, asks the cloud nothing, and keeps the op', async () => {
+    const op = await queueValuelessDeletion('deleted-by-an-older-build');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // No request was even attempted: the rejection is never provoked.
+    expect(database.upserts).toEqual([]);
+    expect(database.rejections).toEqual([]);
+    expect(result.pushed).toBe(0);
+
+    // S25: the failure is this device's, not the cloud's — `stage: 'queue'`, local words.
+    expect(result.failures).toEqual([
+      {
+        stage: 'queue',
+        table: 'sessions',
+        message:
+          'deleted-by-an-older-build has no values for its deletion, so the cloud would reject it: not sent',
+      },
+    ]);
+
+    // Nothing is invented and nothing is dropped: the op is still here, with the counter
+    // the cloud never advanced, because the cloud was never asked.
+    expect(await storage.sync.queue().allOps()).toEqual([op]);
+  });
+
+  it('says it again on the next pass, and never spends an attempt on it', async () => {
+    await queueValuelessDeletion('deleted-by-an-older-build');
+
+    const first = await pushTo(new FakePostgres(), { repair: true });
+    clock = days(1);
+    const database = new FakePostgres();
+    const second = await pushTo(database, { repair: true });
+
+    expect(database.upserts).toEqual([]);
+    expect(second.failures).toEqual(first.failures);
+    const [kept] = await storage.sync.queue().allOps();
+    expect(kept?.attempts).toBe(0);
+    expect(kept?.lastError).toBeNull();
+  });
+
+  it('does not hold back the rest of the queue: a deletion with its values still goes out', async () => {
+    const library = exercise({ name: 'Prensa' });
+    await storage.exercises.save(library);
+    await storage.exercises.remove(library.id);
+    await queueValuelessDeletion('deleted-by-an-older-build');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // The healthy deletion reached the cloud with its values, and was acknowledged.
+    expect(database.rejections).toEqual([]);
+    expect(result.pushed).toBe(1);
+    expect(database.rows('exercises').map((row) => row['name'])).toEqual(['Prensa']);
+    expect(result.failures.map((entry) => entry.stage)).toEqual(['queue']);
+
+    // Only the unusable one stays, and only it is named.
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).toEqual([
+      'deleted-by-an-older-build',
+    ]);
   });
 });

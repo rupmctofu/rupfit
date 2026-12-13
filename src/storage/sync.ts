@@ -22,10 +22,10 @@
  */
 
 import type { IDBPTransaction } from 'idb';
-import type { SyncTable } from '../cloud/types';
+import type { SyncRowValues, SyncTable } from '../cloud/types';
 import { META_KEYS, OUTBOX_OP_PREFIX } from './constants';
 import type { EpochMs } from './entities';
-import { isTombstone, nextSync, syncOf } from './mappers';
+import { isTombstone, nextSync, stripSync, syncOf } from './mappers';
 import type {
   MetaRow,
   PendingSyncOp,
@@ -138,10 +138,15 @@ export interface PendingOpInput {
   readonly op: 'upsert' | 'delete';
   readonly rev: number;
   readonly at: EpochMs;
+  /**
+   * The values of a deleted row (S21). Only a `delete` has any, and only because the row it
+   * describes is no longer in the store to be read.
+   */
+  readonly values?: SyncRowValues | undefined;
 }
 
 export function pendingOp(input: PendingOpInput): PendingSyncOp {
-  return {
+  const op: PendingSyncOp = {
     id: pendingOpId(input.table, input.rowId, input.rev),
     table: input.table,
     rowId: input.rowId,
@@ -151,6 +156,8 @@ export function pendingOp(input: PendingOpInput): PendingSyncOp {
     attempts: 0,
     lastError: null,
   };
+  // An absent snapshot is an absent key, not `undefined`: the op is stored as it is read.
+  return input.values === undefined ? op : { ...op, values: input.values };
 }
 
 /* ------------------------------------------------------------ stamped writes */
@@ -206,12 +213,32 @@ export interface StampedDeleteInput extends RowSyncDeps {
 }
 
 /**
+ * The values a deletion carries (S21): the stored record without its sync stamp.
+ *
+ * A single-row `meta` table stores `{ key, value }`, so its snapshot is the inner record —
+ * the same unwrapping `src/cloud/apply.ts` does on the way up, which keeps a deletion and
+ * an upsert of the same table sending the same bag of fields.
+ */
+function snapshotValues(target: TableTarget, previous: unknown): SyncRowValues {
+  const record = stripSync(previous as object);
+  if (target.metaKey === null) return record;
+  const inner = record['value'];
+  return typeof inner === 'object' && inner !== null ? (inner as SyncRowValues) : {};
+}
+
+/**
  * Removes the row and queues the deletion in the same transaction.
  *
  * The op carries the last `rev` plus one, so the remote can order the deletion against
  * the updates it already has. The row itself is gone locally — a user deleting a session
  * expects it to disappear — and the *remote* keeps it as a soft delete
  * (`docs/cloud-sync.md` §2); the sync path is what never removes bytes.
+ *
+ * Because the row is gone, the op also carries **its values** (S21 of
+ * `odd/tasks/sync-failure-diagnosis.md` T7): a deletion is an upsert that sets
+ * `deleted_at`, so it needs every column the row had, and `sessions.scheduled_date` is
+ * `not null` with no default. Reading the row inside this transaction — the same read
+ * that produces `rev` — is the only instant at which those values still exist.
  *
  * One case queues nothing: a row that is already a tombstone. A pull writes the remote's
  * deletion into the store, and every app-facing read hides it, but a day saved afterwards
@@ -234,6 +261,7 @@ export async function deleteStamped(input: StampedDeleteInput): Promise<void> {
       op: 'delete',
       rev: sync.rev,
       at: sync.updatedAt,
+      values: previous === undefined ? undefined : snapshotValues(target, previous),
     }),
   );
 }

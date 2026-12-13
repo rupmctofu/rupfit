@@ -111,6 +111,12 @@ export interface OutboxOp {
   /** Bounded retry counter (S5 «reintentos»). Grows by one per failed push. */
   readonly attempts: number;
   readonly lastError: string | null;
+  /**
+   * The values of the row a `delete` removes (`odd/tasks/sync-failure-diagnosis.md` T7,
+   * S21), mirrored from `PendingSyncOp` so the queue's op and the stored op stay field for
+   * field the same shape. Absent on an `upsert` — its row is still in the store.
+   */
+  readonly values?: SyncRowValues;
 }
 
 /** Stable identity of an operation. The queue's own idempotency, in one function. */
@@ -243,6 +249,19 @@ export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   const text = typeof error === 'string' ? error : String(error);
   return text === '' ? 'unknown error' : text;
+}
+
+/**
+ * The one sentence for a deletion queued without the values of the row it removes (S25 of
+ * `odd/tasks/sync-failure-diagnosis.md` T7).
+ *
+ * It lives here, beside `errorMessage`, because both halves of the sync core say it: the
+ * service withholds the op from the batch (`stage: 'queue'`) and the Supabase remote
+ * refuses to build a request from it (`error`, never a cloud rejection). One fact, one
+ * sentence, whichever net catches it.
+ */
+export function missingDeleteValues(rowId: string): string {
+  return `${rowId} has no values for its deletion, so the cloud would reject it: not sent`;
 }
 
 /* --------------------------------------------------------------------- compare */

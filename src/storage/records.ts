@@ -14,7 +14,7 @@
 import type { DBSchema } from 'idb';
 import type { BlockRole } from '../core/domain/progression';
 import type { MuscleGroup, ProgressionRecommendation } from '../core/domain';
-import type { SyncTable } from '../cloud/types';
+import type { SyncRowValues, SyncTable } from '../cloud/types';
 import type {
   ActivityKind,
   EpochMs,
@@ -163,6 +163,14 @@ export interface PendingSyncOp {
   readonly queuedAt: EpochMs;
   readonly attempts: number;
   readonly lastError: string | null;
+  /**
+   * The values of the row a `delete` removes (`odd/tasks/sync-failure-diagnosis.md` T7,
+   * S21). A deletion leaves nothing behind in the row's own store — the owner expects the
+   * session to disappear — so the op is the only place the payload can come from, and
+   * `sessions.scheduled_date` and friends are `not null` with no default. An `upsert`
+   * carries nothing here: its row is in the store, and reading it back is the truth.
+   */
+  readonly values?: SyncRowValues;
 }
 
 /** How far each table has been pushed to the account. Only ever moves forward. */

@@ -479,3 +479,64 @@ describe('pushRows, the rows it withholds instead of sending into a rejection', 
     );
   });
 });
+
+/**
+ * A deletion, and the row it deletes — odd/tasks/sync-failure-diagnosis.md T7, specs S21
+ * and S25.
+ *
+ * A `delete` is an upsert that sets `deleted_at`, so it needs every column the row had:
+ * `sessions.scheduled_date` is `bigint not null` with no default, and a payload of
+ * `{id, user_id, rev, deleted_at}` alone is refused exactly as the insert was before T2.
+ * The values come from the op (`deleteStamped` stamps them before the row leaves the
+ * store), so these two cases are the whole rule: carry the row, or be withheld.
+ */
+describe('pushRows, a deletion and the values it needs', () => {
+  const SESSION_VALUES: SyncRowValues = {
+    planDayId: 'day-1',
+    dayNameSnapshot: 'DÍA A',
+    scheduledDate: NOW,
+    startedAt: null,
+    endedAt: null,
+    phase: { kind: 'normal' },
+    status: 'completed',
+    deletionPending: true,
+  };
+
+  /** A delete row as `pushRowOf` builds one when the op carries the row (`op.values`). */
+  function deletion(values: SyncRowValues): PushRow {
+    return { ...row('sessions', 'session-1'), op: 'delete', values };
+  }
+
+  it('sends the values of the row it deletes, with the mark that says deleted', async () => {
+    const client = new FakeClient();
+
+    const outcome = await remote(client).pushRows([
+      deletion({ ...SESSION_VALUES, deleted_at: '2026-11-09T12:00:00.000Z' }),
+    ]);
+
+    expect(outcome.error).toBeNull();
+    expect(client.upserts[0]?.rows[0]).toMatchObject({
+      id: `${USER_ID}:session-1`,
+      scheduled_date: NOW,
+      day_name_snapshot: 'DÍA A',
+      plan_day_id: 'day-1',
+      deleted_at: '2026-11-09T12:00:00.000Z',
+    });
+  });
+
+  it('withholds a deletion that lost its values instead of sending a row full of holes', async () => {
+    const client = new FakeClient();
+    // What arrived with an op queued by a build that did not carry the row.
+    const lost = deletion({ deleted_at: '2026-11-09T12:00:00.000Z' });
+    const sound = row('exercises', 'exercise-1', EXERCISE);
+
+    const outcome = await remote(client).pushRows([lost, sound]);
+
+    // No request for `sessions` at all, and the rest of the batch still travels.
+    expect(client.upserts.map((call) => call.table)).toEqual(['exercises']);
+    expect(outcome.acknowledged).toEqual([sound.id]);
+    expect(outcome.error).toBe(
+      'session-1 has no values for its deletion, so the cloud would reject it: not sent',
+    );
+  });
+});

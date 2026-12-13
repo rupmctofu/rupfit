@@ -210,3 +210,36 @@ parent that ran out of attempts is offered again). 1255 tests in 82 files.
 column and will fail on `sessions.scheduled_date` the first time the owner deletes a session.
 The rows withheld by T3/T4/T5 stay on the device, namable but not pruned; purging them needs
 the owner's say-so.
+
+## T7 — a deletion reaches the cloud with the row it deletes
+
+**S21.** A queued `delete` op is pushed with every value the row had, so the cloud receives a
+complete row plus `deleted_at`. It must not be pushed as `{id, user_id, rev, deleted_at}` alone:
+`sessions.scheduled_date`, `session_exercises.session_date` and the other `not null` columns are
+not defaulted, so the server rejects the deletion exactly as it rejected the insert.
+
+**S22.** Which table is exercised first is not the point: the rule is the mechanism, checked on
+the session aggregate (a `sessions` row and its `session_exercises`) and on one flat table.
+
+**S23.** Local behaviour does not become worse: a deleted session still disappears from every
+screen, its sets still go with it, and a second pass queues nothing new.
+
+**S24.** Nothing else changes: an `upsert` payload is byte-identical to today's, the guards
+(T2-T6) keep their tests, and the `delete` path keeps its existing "a tombstone queues no
+deletion" rule.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T7 | S21-S24 | the values a delete sends, proved through the real store and the real encoder | — |
+
+**L13 (worker, T7):** the defect is reproduced verbatim through the real store and encoder —
+`null value in column "scheduled_date" of relation "sessions"` on a real deletion, and
+`null value in column "name" of relation "exercises"` on a flat table. The mechanism needs the
+row's values to travel with the op, i.e. one optional field on `PendingSyncOp`
+(`src/storage/records.ts:157-166`). The tombstone alternative was probed and rejected: T5's
+withhold scan then sees the children's parent as deleted and dequeues their deletions, so the
+cloud never learns they were deleted; it also leaves every deleted row on disk forever.
+
+**S25.** A `delete` op that carries no values — queued by an already-shipped build, or by any
+path that loses the snapshot — is withheld rather than sent into a rejection that fails its
+attempts and then sits: named once in the local vocabulary, `stage: 'queue'`, never `remote`.
