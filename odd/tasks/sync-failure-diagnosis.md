@@ -196,3 +196,17 @@ any other reason is left alone rather than retried forever.
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T6 | S18-S20 | `src/storage/maintenance.ts` + the queue read it already does; reproduce with a capped parent op over the real store | — |
+
+**L12 (owner, 2026-12-13) — closed:** «ahora si funcionó». The account synced on the build
+stamped `1d8c8e2` (`assets/index-BBhIQ19o.js`), after the pass that re-offered the parent whose
+op had spent its five attempts. Six commits in total: `c891660` (the card shows the server's
+message), `20aab39` (withhold what this device cannot express + repair the legacy link),
+`13995cf` (an unrecoverable parent takes its sets), `9319fd4` (a child is never offered for a
+parent the account cannot have), `7cf47c6` (the version row names the build), `1d8c8e2` (a
+parent that ran out of attempts is offered again). 1255 tests in 82 files.
+
+**Left open, not part of this feature:** a `delete` op still sends only
+`{id, user_id, rev, deleted_at}` (`src/storage/sync.ts:205-230`), so it omits every not-null
+column and will fail on `sessions.scheduled_date` the first time the owner deletes a session.
+The rows withheld by T3/T4/T5 stay on the device, namable but not pruned; purging them needs
+the owner's say-so.
