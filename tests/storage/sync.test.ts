@@ -500,6 +500,15 @@ const FOREIGN_KEYS: Readonly<
     readonly { readonly column: string; readonly parent: string; readonly constraint: string }[]
   >
 > = {
+  // `supabase/migrations/20261109120700_session_exercises.sql:34`: an exercise session
+  // cannot exist without the session it was recorded in. S15's rule is this key.
+  session_exercises: [
+    {
+      column: 'session_id',
+      parent: 'sessions',
+      constraint: 'session_exercises_session_fkey',
+    },
+  ],
   sets: [
     { column: 'session_id', parent: 'sessions', constraint: 'sets_session_id_fkey' },
     {
@@ -1183,5 +1192,216 @@ describe('T4/S11 an unrecoverable parent takes its children with it', () => {
       await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session'),
     ).toEqual(before.exerciseSession);
     expect(await storage.sync.queue().allOps()).toEqual(before.ops);
+  });
+});
+
+/* ------------------------------------------------------------------ T5 / S14-S17 */
+
+/**
+ * The residual L9 names, over the real store: a child row whose parent link is intact and
+ * whose parent this device will never send — absent from the store, or present only as a
+ * tombstone. `needsRepair` never looks at such a parent (it is not missing a field, and a
+ * tombstone is skipped), so the set was offered and the cloud answered
+ * `sets_exercise_session_fkey` (L8).
+ */
+
+/** The owner's set, with both of its own links intact, pointing at `exerciseSessionId`. */
+async function storeSet(
+  id: string,
+  exerciseSessionId: string,
+  sessionId: string,
+): Promise<void> {
+  await raw.put('sets', {
+    id,
+    exerciseSessionId,
+    sessionId,
+    index: 1,
+    weightKg: 40,
+    targetReps: 8,
+    actualReps: 8,
+    effort: null,
+    discomfort: null,
+    confirmedAt: T0,
+  });
+  await stampAsMigrated('sets', id);
+}
+
+/** One `exerciseSessions` row with both links, so `needsRepair` has nothing to see. */
+async function storeExerciseSession(id: string, sessionId: string): Promise<void> {
+  await raw.put('exerciseSessions', {
+    id,
+    sessionId,
+    sessionDate: T0,
+    order: 2,
+    exerciseId: null,
+    exerciseNameSnapshot: 'Prensa',
+    prescription: {
+      sets: 3,
+      repRange: { lowerBound: 6, upperBound: 10 },
+      targetRIR: { lowerBound: 1, upperBound: 3 },
+      restSeconds: 120,
+    },
+    recommendation: null,
+    decision: null,
+    recommendedWeightKg: null,
+    usedWeightKg: 40,
+    loadDeltaKg: null,
+    status: 'done',
+    completedAt: T0,
+  });
+}
+
+describe('T5/S14 a set is never offered for an exercise session the account will not have', () => {
+  it('withholds a set whose exercise session is absent, and the rest of the table syncs', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const healthy = session.exercises[0]!;
+    const healthySet = setRecord();
+    await storage.sessions.confirmSet(session.id, healthy.id, healthySet);
+    // L9's first shape: nothing in this store holds the exercise session the set names.
+    await storeSet('dangling-set', 'exercise-session-not-here', session.id);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S14: the cloud is never asked to accept it, so it answers no foreign key.
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('sets').map((row) => row['id'])).toEqual([`${USER_ID}:${healthySet.id}`]);
+
+    // S17: one sentence, naming the row, in this device's vocabulary — `queue`, never
+    // `remote` (no push or pull stage is involved: the row never left).
+    const failures = result.failures.filter((entry) => entry.table === 'sets');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'dangling-set belongs to exercise-session-not-here, which is not stored on this device: not queued',
+    );
+
+    // S16: withholding is not a delete, and a healthy set keeps its op.
+    expect(await raw.count('sets')).toBe(2);
+    expect((await storage.sync.readSyncRow('sets', 'dangling-set'))?.record['exerciseSessionId']).toBe(
+      'exercise-session-not-here',
+    );
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'dangling-set',
+    );
+
+    // S16/S17: the next pass has nothing to say, on any table.
+    const second = await pushTo(database, { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(database.rejections).toEqual([]);
+  });
+
+  it('withholds a set whose exercise session is only a tombstone', async () => {
+    const session = workoutSession({ exercises: [] });
+    await storage.sessions.create(session);
+    // A pull wrote the parent deleted: the row is here, and the account will never accept
+    // a child of a row it holds as deleted (and the tombstone itself is not offered).
+    await storeExerciseSession('deleted-exercise-session', session.id);
+    await raw.put('exerciseSessions', {
+      ...(await storage.sync.readSyncRow('session_exercises', 'deleted-exercise-session'))!.record,
+      sync: { rev: 4, updatedAt: T0, deletedAt: T0 },
+    });
+    await storeSet('orphaned-set', 'deleted-exercise-session', session.id);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('sets')).toEqual([]);
+
+    const failures = result.failures.filter((entry) => entry.table === 'sets');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'orphaned-set belongs to deleted-exercise-session, which is deleted on this device: not queued',
+    );
+
+    expect(await raw.count('sets')).toBe(1);
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'orphaned-set',
+    );
+
+    const second = await pushTo(database, { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(database.rejections).toEqual([]);
+  });
+});
+
+describe('T5/S15 an exercise session is never offered for a session the account will not have', () => {
+  it('withholds an exercise session whose session is absent, and its sibling syncs', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const healthy = session.exercises[0]!;
+    // Both links present, and the session it names is not on this device: nothing about
+    // this row asks the repair for help, which is the gap S15 closes.
+    await storeExerciseSession('dangling-exercise-session', 'session-not-here');
+    await stampAsMigrated('session_exercises', 'dangling-exercise-session');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S15: `session_exercises_session_fkey` is never asked, either.
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('session_exercises').map((row) => row['id'])).toEqual([
+      `${USER_ID}:${healthy.id}`,
+    ]);
+
+    const failures = result.failures.filter((entry) => entry.table === 'session_exercises');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'dangling-exercise-session belongs to session-not-here, which is not stored on this device: not queued',
+    );
+
+    expect(await raw.count('exerciseSessions')).toBe(2);
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'dangling-exercise-session',
+    );
+
+    const second = await pushTo(database, { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(database.rejections).toEqual([]);
+  });
+
+  it('withholds an exercise session whose session is only a tombstone', async () => {
+    // A pull wrote the session deleted. Its own op is long gone, so the cloud holds it as
+    // a tombstone and nothing of this pass carries it.
+    await raw.put('sessions', {
+      id: 'deleted-session',
+      planDayId: 'plan-1-0001',
+      dayNameSnapshot: 'SENTADILLA / PIERNA',
+      scheduledDate: T0,
+      startedAt: null,
+      endedAt: null,
+      phase: { kind: 'normal' },
+      status: 'completed',
+      deletionPending: false,
+      sync: { rev: 3, updatedAt: T0, deletedAt: T0 },
+    });
+    await storeExerciseSession('tombstoned-parent-exercise-session', 'deleted-session');
+    await stampAsMigrated('session_exercises', 'tombstoned-parent-exercise-session');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('session_exercises')).toEqual([]);
+
+    const failures = result.failures.filter((entry) => entry.table === 'session_exercises');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'tombstoned-parent-exercise-session belongs to deleted-session, which is deleted on this device: not queued',
+    );
+
+    expect(await raw.count('exerciseSessions')).toBe(1);
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'tombstoned-parent-exercise-session',
+    );
+
+    const second = await pushTo(database, { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(database.rejections).toEqual([]);
   });
 });

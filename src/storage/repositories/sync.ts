@@ -247,10 +247,11 @@ export class SyncRepository implements SyncStoragePort {
   }
 
   /**
-   * S7-S9 of `odd/tasks/sync-failure-diagnosis.md`: the legacy child rows are put back
-   * together here, before a push offers them, through the same stamped write every other
-   * repository uses — the queue sink is this device's own, and the instant is the
-   * caller's, so nothing in the store reads a clock.
+   * S7-S17 of `odd/tasks/sync-failure-diagnosis.md`: the legacy child rows are put back
+   * together here, before a push offers them, and every queued child whose parent this
+   * account will never have is taken out of the queue in the same transaction — through
+   * the same stamped write every other repository uses, the queue sink being this device's
+   * own and the instant the caller's, so nothing in the store reads a clock.
    */
   repairChildRows(at: EpochMs): Promise<ChildRowRepairReport> {
     return repairLegacyChildRows(this.database, { queue: this.pending, now: () => at });

@@ -217,11 +217,12 @@ export interface StoredSyncRow {
 }
 
 /**
- * One stored row the repair of S7-S9 cannot put back together (odd/tasks/
- * sync-failure-diagnosis.md T3).
+ * One stored row the repair of S7-S9 could not put back together — or one child row it
+ * withheld because the account will never have its parent (S14-S17 of odd/tasks/
+ * sync-failure-diagnosis.md T5).
  *
  * `message` is the sentence the card prints for it, written here because this is the only
- * place that knows *why* the row cannot be repaired. It is this device's news: the row was
+ * place that knows *why* the row cannot be sent. It is this device's news: the row was
  * never sent, so it is never a cloud rejection.
  */
 export interface ChildRowDefect {
@@ -230,7 +231,11 @@ export interface ChildRowDefect {
   readonly message: string;
 }
 
-/** What one repair pass did: which rows it put back together, and which it could not. */
+/**
+ * What one repair pass did: which rows it put back together, and which it withheld from the
+ * queue — the ones nothing local could repair, and the children of a parent this account
+ * will never have.
+ */
 export interface ChildRowRepairReport {
   readonly repaired: readonly string[];
   readonly unrecoverable: readonly ChildRowDefect[];
@@ -261,8 +266,10 @@ export interface SyncStoragePort {
   /** Only ever moves forward: a re-push must not rewind a table. */
   writePushWatermark(table: SyncTable, at: EpochMs): Promise<void>;
   /**
-   * S7-S9: repairs the child rows a legacy build stored without their parent link, from
-   * what this device still knows, and takes out of the queue the ones it cannot repair.
+   * S7-S17: repairs the child rows a legacy build stored without their parent link, from
+   * what this device still knows, and takes out of the queue the ones it cannot repair —
+   * together with any queued child whose parent the account will never have, because that
+   * parent is absent from the store or is only a tombstone (S14, S15).
    *
    * Optional, and its absence is a supported answer: a store that cannot scan needs no
    * repair, because the push withholds such a row instead of sending it into a not-null

@@ -136,3 +136,36 @@ as pending.
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T4 | S11-S13 | extend `repairChildRows` in `src/storage/maintenance.ts`, reproduce the FK with a fake Postgres over the real store | — |
+
+**L8 (owner, 2026-12-13, after T4 shipped):** the same rejection persists —
+`push sets: insert or update on table "sets" violates foreign key constraint
+"sets_exercise_session_fkey"`.
+
+**L9 (parent, reading the push):** `withheld` in `pushRows` is a pass-level map and
+`groupByTable` preserves first-seen order, so the cascade already spans tables within one
+pass. The set's parent is therefore **not offered at all**: the repair only inspects rows
+that are missing a field (`needsRepair`, maintenance.ts:88, which skips tombstones) and only
+cascades from an *unrecoverable* parent. A `sets` row whose `exerciseSessionId` names a row
+that is absent from the store, or present only as a tombstone, is never examined and is
+offered to a cloud that will never have its parent. That is the residual the T4 handoff
+listed as "could not construct through an app path" — the owner's device constructs it.
+
+## T5 — a child is never offered for a parent the account will not have
+
+**S14.** Before a push offers `sets`, every `sets` row is resolved against the store: a row
+whose `exerciseSessionId` names an `exerciseSessions` row that is **absent** or is a
+**tombstone** is taken out of the queue and named in one local sentence. The cloud is never
+asked to accept it.
+
+**S15.** The same rule applies to `session_exercises.session_id` against `sessions`, so the
+next table cannot repeat the failure.
+
+**S16.** The rule only withholds: nothing is deleted, a set whose parent is healthy keeps its
+op, and a second pass writes nothing.
+
+**S17.** A withheld row never reports as a cloud rejection: `stage: 'queue'`, local
+vocabulary, one sentence per row.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T5 | S14-S17 | extend the repair's scan in `src/storage/maintenance.ts`; reproduce with the fake Postgres that already answers the real FK names | — |
