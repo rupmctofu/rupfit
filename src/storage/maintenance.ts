@@ -43,14 +43,25 @@
  *    cloud answered `sets_exercise_session_fkey` for it (L8). So the queued children are
  *    resolved against the store, one read per queued row, before the push offers any of
  *    them. That scan is why `repairChildRows` runs before the offer rather than beside it.
+ * 7. **A parent out of retries is offered again when a queued child still needs it**
+ *    (S18-S20, L11). The queue stops offering an op after `attempts` reaches the cap, and
+ *    a row that needed no repair kept its spent op through the earlier rounds — so the
+ *    parent was neither repaired (it was whole) nor offered, and its child went out alone
+ *    into the foreign key (L10). Here the parent is written again through the same stamped
+ *    path, which is what gives it a new `rev` and an op with `attempts: 0`; dependency
+ *    order then sends it before the child. It is bounded on purpose: only a parent whose
+ *    last error names a constraint this device repairs (`not-null`, `foreign key`) is
+ *    offered again, at most once per pass. A parent the cloud refused for any other
+ *    reason is left exactly as it is — otherwise the restamp would be an infinite retry.
  */
+
+import { DEFAULT_MAX_ATTEMPTS, type SyncTable } from '../cloud/types';
 
 import { OUTBOX_OP_PREFIX } from './constants';
 import type { Database } from './db';
 import { isTombstone } from './mappers';
 import type { ChildRowDefect, ChildRowRepairReport, OrphanReport } from './port';
 import type { ExerciseSessionRow, SetRecordRow, StoreName, SyncMeta } from './records';
-import type { SyncTable } from '../cloud/types';
 import { keyedStore, tableTarget, writeStamped, type RowSyncDeps, type WriteTx } from './sync';
 
 const SCAN_STORES = ['sets', 'exerciseSessions', 'sessions', 'planItems', 'planDays'] as const;
@@ -184,15 +195,16 @@ export async function repairChildRows(
 
     // S14/S15: what the repair could not see, resolved against the store it is about to
     // leave. After the repair, so a row it just wrote is judged on its new shape.
-    await withholdUnsendableChildren(tx, {
-      queued,
-      removed,
-      unrecoverable,
-      parents: new Map<StoreName, ParentState>([
-        ['exerciseSessions', parentStateOf(exerciseSessions)],
-        ['sessions', parentStateOf(sessions)],
-      ]),
-    });
+    const parents = new Map<StoreName, ParentState>([
+      ['exerciseSessions', parentStateOf(exerciseSessions)],
+      ['sessions', parentStateOf(sessions)],
+    ]);
+
+    await withholdUnsendableChildren(tx, { queued, removed, unrecoverable, parents });
+
+    // S18: what the withhold could not fix — a parent that is here and whole, with an op
+    // that has no attempt left — gets a fresh offer, unless it was withheld above.
+    await restampExhaustedParents(tx, { queued, removed, parents, sync });
 
     return { repaired, unrecoverable };
   });
@@ -276,6 +288,9 @@ interface QueuedOp {
   readonly key: string;
   readonly table: SyncTable;
   readonly rowId: string;
+  /** What the queue has already spent on this op, and the cloud's last word on it. */
+  readonly attempts: number;
+  readonly lastError: string | null;
 }
 
 /** Every op the queue holds, read once per pass. */
@@ -295,6 +310,8 @@ async function queuedOps(tx: WriteTx): Promise<readonly QueuedOp[]> {
  */
 interface ChildLink {
   readonly table: SyncTable;
+  /** The table whose offer this child depends on. */
+  readonly parentTable: SyncTable;
   /** The stored field that names the parent. */
   readonly field: string;
   readonly parentStore: StoreName;
@@ -302,27 +319,54 @@ interface ChildLink {
 
 const CHILD_LINKS: readonly ChildLink[] = [
   // `sets_exercise_session_fkey` (L7, L8) — the rejection the owner still sees.
-  { table: 'sets', field: 'exerciseSessionId', parentStore: 'exerciseSessions' },
+  {
+    table: 'sets',
+    parentTable: 'session_exercises',
+    field: 'exerciseSessionId',
+    parentStore: 'exerciseSessions',
+  },
   // `session_exercises_session_fkey` — the next table that would repeat it (S15).
-  { table: 'session_exercises', field: 'sessionId', parentStore: 'sessions' },
+  {
+    table: 'session_exercises',
+    parentTable: 'sessions',
+    field: 'sessionId',
+    parentStore: 'sessions',
+  },
 ];
 
-/** Which ids a parent store holds, and which of them are tombstones (neither is sendable). */
+/** Which ids a parent store holds, which of them are tombstones, and their rows. */
 interface ParentState {
   readonly live: ReadonlySet<string>;
   readonly deleted: ReadonlySet<string>;
+  /**
+   * The stored row of every live id. A restamp rewrites exactly what is here, so it never
+   * has to read the same parent twice: the scan already read the whole store.
+   */
+  readonly stored: ReadonlyMap<string, Record<string, unknown>>;
 }
 
 function parentStateOf(rows: readonly unknown[]): ParentState {
   const live = new Set<string>();
   const deleted = new Set<string>();
+  const stored = new Map<string, Record<string, unknown>>();
   for (const raw of rows) {
     const row = raw as { readonly id?: unknown; readonly sync?: SyncMeta };
     if (typeof row.id !== 'string') continue;
-    if (isTombstone(row)) deleted.add(row.id);
-    else live.add(row.id);
+    if (isTombstone(row)) {
+      deleted.add(row.id);
+      continue;
+    }
+    live.add(row.id);
+    stored.set(row.id, raw as Record<string, unknown>);
   }
-  return { live, deleted };
+  return { live, deleted, stored };
+}
+
+/** The parent id a stored child row names, or `null` when it names none. */
+function parentIdOf(raw: unknown, field: string): string | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const value = (raw as Record<string, unknown>)[field];
+  return typeof value === 'string' && value !== '' ? value : null;
 }
 
 /**
@@ -366,11 +410,10 @@ async function withholdUnsendableChildren(
       const raw = await children.get(op.rowId);
       // The row itself is not here: the push has its own answer for that (`row-missing`),
       // and there is no link to resolve on a row this store does not hold.
-      if (raw === undefined || raw === null) continue;
-      const parentId = (raw as Record<string, unknown>)[link.field];
+      const parentId = parentIdOf(raw, link.field);
       // A blank link is the not-null defect of T2/T3, not this one: those already have
       // their own sentences and their own repair.
-      if (typeof parentId !== 'string' || parentId === '') continue;
+      if (parentId === null) continue;
       if (state.live.has(parentId)) continue;
 
       const gone = await dequeueRows(tx, queued, new Set([`${op.table}:${op.rowId}`]), removed);
@@ -398,6 +441,95 @@ function unsendableMessage(rowId: string, parentId: string, state: 'absent' | 'd
   return `${rowId} belongs to ${parentId}, which ${which}: not queued`;
 }
 
+/* ------------------------------------ a parent out of retries, and the child that needs it */
+
+/**
+ * S18-S20: gives an out-of-budget parent a fresh offer when a queued child still needs it.
+ *
+ * The situation is L11: `pushable()` offers only `op.attempts < maxAttempts`
+ * (`src/cloud/outbox.ts:153`), so a parent that spent its five attempts in the earlier
+ * rounds is *queued and never sent*. Its row is here and whole — T3 repaired what had to
+ * be repaired, and T5 therefore does not withhold the child — so the child goes out alone
+ * and `sets_exercise_session_fkey` refuses it (L10).
+ *
+ * The cure is the store's own write path, never a queue method: `writeStamped` reads the
+ * row it is about to replace, counts its `rev` and appends its op in the same transaction,
+ * so the parent gets a higher `rev` (the wire orders by it), one op with `attempts: 0`, and
+ * the queue's dependency order sends it before the child. That is S18.
+ *
+ * Three bounds keep it from becoming a retry loop:
+ *
+ * - only a parent whose last error names a constraint this device repairs — `not-null` or
+ *   `foreign key` — is offered again. A parent refused for any other reason keeps its dead
+ *   op: rewriting the row would not change the answer (S19);
+ * - only a child that is itself still offered asks, so a queue with nothing to send writes
+ *   nothing;
+ * - one restamp per parent per pass, tracked in `restamped`, however many children point at
+ *   it — one `rev`, one op, no duplicate (S20).
+ */
+async function restampExhaustedParents(
+  tx: WriteTx,
+  input: {
+    readonly queued: readonly QueuedOp[];
+    readonly removed: ReadonlySet<string>;
+    readonly parents: ReadonlyMap<StoreName, ParentState>;
+    readonly sync: RowSyncDeps;
+  },
+): Promise<void> {
+  const { queued, removed, parents, sync } = input;
+
+  // The parents that have nothing left to spend, and whose last word was a constraint this
+  // device fixes by rewriting the row (S19). Anything else is not a candidate at all.
+  const spent = new Set<string>();
+  for (const op of queued) {
+    if (op.attempts < DEFAULT_MAX_ATTEMPTS) continue;
+    if (!namesRepairedConstraint(op.lastError)) continue;
+    spent.add(`${op.table}:${op.rowId}`);
+  }
+  if (spent.size === 0) return;
+
+  const restamped = new Set<string>();
+
+  for (const link of CHILD_LINKS) {
+    const children = queued.filter(
+      (op) =>
+        op.table === link.table &&
+        op.attempts < DEFAULT_MAX_ATTEMPTS &&
+        !removed.has(`${op.table}:${op.rowId}`),
+    );
+    if (children.length === 0) continue;
+    const state = parents.get(link.parentStore);
+    if (state === undefined) continue;
+    const store = keyedStore(tx.objectStore(tableTarget(link.table).store));
+
+    for (const op of children) {
+      const parentId = parentIdOf(await store.get(op.rowId), link.field);
+      if (parentId === null) continue;
+      // A parent that is not here, or is only a tombstone, is the withhold's business:
+      // nothing local can send it, so there is nothing to restamp either.
+      if (!state.live.has(parentId)) continue;
+      const wanted = `${link.parentTable}:${parentId}`;
+      if (!spent.has(wanted) || restamped.has(wanted)) continue;
+      const row = state.stored.get(parentId);
+      if (row === undefined) continue;
+      await writeStamped({ ...sync, tx, table: link.parentTable, key: parentId, row });
+      restamped.add(wanted);
+    }
+  }
+}
+
+/**
+ * Whether the cloud's last word on an op is one of the two constraints this device had to
+ * fix by rewriting a row: the `not-null` of L3 and the foreign keys T3-T5 restore (S19).
+ * Anything else — a permission, an outage, a schema drift — is not something a restamp can
+ * cure, and retrying it forever is exactly what the retry budget exists to prevent.
+ */
+function namesRepairedConstraint(lastError: string | null): boolean {
+  if (lastError === null) return false;
+  const message = lastError.toLowerCase();
+  return message.includes('not-null') || message.includes('foreign key');
+}
+
 /** The queued op a `meta` row holds, or `null` for any other row of that store. */
 function queuedOpOf(raw: unknown): QueuedOp | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -405,7 +537,20 @@ function queuedOpOf(raw: unknown): QueuedOp | null {
   if (typeof candidate.key !== 'string' || !candidate.key.startsWith(OUTBOX_OP_PREFIX)) return null;
   const op = candidate.value;
   if (typeof op !== 'object' || op === null) return null;
-  const pending = op as { readonly table?: unknown; readonly rowId?: unknown };
+  const pending = op as {
+    readonly table?: unknown;
+    readonly rowId?: unknown;
+    readonly attempts?: unknown;
+    readonly lastError?: unknown;
+  };
   if (typeof pending.table !== 'string' || typeof pending.rowId !== 'string') return null;
-  return { key: candidate.key, table: pending.table as SyncTable, rowId: pending.rowId };
+  return {
+    key: candidate.key,
+    table: pending.table as SyncTable,
+    rowId: pending.rowId,
+    // A row written before the counter existed has spent nothing, and a cloud message is
+    // only ever a string: both are read defensively instead of trusted.
+    attempts: typeof pending.attempts === 'number' ? pending.attempts : 0,
+    lastError: typeof pending.lastError === 'string' ? pending.lastError : null,
+  };
 }

@@ -169,3 +169,30 @@ vocabulary, one sentence per row.
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T5 | S14-S17 | extend the repair's scan in `src/storage/maintenance.ts`; reproduce with the fake Postgres that already answers the real FK names | — |
+
+**L10 (owner, 2026-12-13):** the phone runs `7cf47c6` — confirmed on the card — and the
+rejection is still `sets_exercise_session_fkey`. So the build is not the variable.
+
+**L11 (parent):** `outbox.ts:153` offers only `op.attempts < maxAttempts` (`DEFAULT_MAX_ATTEMPTS
+= 5`, `src/cloud/types.ts:122`). The `session_exercises` parent accumulated its five failures
+during the earlier rounds: it is **in the queue, no longer offered**. T5 sees its row in the
+store, so the child is not withheld as an orphan; the `sets` row goes out alone and the foreign
+key refuses it. T3's repair gives a repaired row a fresh op (`writeStamped` → new `rev` →
+`attempts: 0`, `outbox.ts:124`), but a row that needed no repair kept its dead op.
+
+## T6 — a capped parent is offered again when a queued child needs it
+
+**S18.** Before a push, a queued child whose parent row is present but whose parent op has
+used up its attempts is given a fresh offer: the parent is restamped through the normal write,
+so it gets a new `rev` and an op with `attempts: 0`, and dependency order sends it before the
+child.
+
+**S19.** The restamp is bounded, not a loop: it happens only when the parent's last error
+names a constraint this device had to fix (`not-null` / `foreign key`). A parent rejected for
+any other reason is left alone rather than retried forever.
+
+**S20.** One restamp per parent per pass, no duplicate ops, and a healthy store is untouched.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T6 | S18-S20 | `src/storage/maintenance.ts` + the queue read it already does; reproduce with a capped parent op over the real store | — |

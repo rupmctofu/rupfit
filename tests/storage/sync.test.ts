@@ -33,7 +33,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../../supabase/types';
 import { applyToStorage, localStoreOf, syncedValues } from '../../src/cloud/apply';
-import type { SyncTable } from '../../src/cloud/types';
+import { DEFAULT_MAX_ATTEMPTS, type SyncTable } from '../../src/cloud/types';
 import { memorySyncStore } from '../../src/cloud/outbox';
 import { SupabaseSyncRemote } from '../../src/cloud/remote';
 import { createSyncService } from '../../src/cloud/sync';
@@ -1403,5 +1403,182 @@ describe('T5/S15 an exercise session is never offered for a session the account 
     const second = await pushTo(database, { repair: true });
     expect(second.failures).toEqual([]);
     expect(database.rejections).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ T6 / S18-S20 */
+
+/**
+ * The owner's store at L11, over the real store: the parent row is present and whole, and
+ * its op burned all five attempts in the earlier rounds. `pushable()` filters on
+ * `op.attempts < maxAttempts` (`src/cloud/outbox.ts:153`, `DEFAULT_MAX_ATTEMPTS = 5`), so
+ * the parent is *queued and never offered*, while the set below it still is — T5's scan
+ * sees the parent row in the store and does not withhold the child. The set goes out alone
+ * and `sets_exercise_session_fkey` refuses it (L10).
+ */
+
+/** The cloud's own sentence for the constraint T3-T5 exist to fix. */
+const NOT_NULL_KEY =
+  'null value in column "session_id" of relation "session_exercises" violates not-null constraint';
+
+/** A rejection no rewrite of a row can cure: S19 leaves such a parent alone. */
+const NOT_OUR_CONSTRAINT = 'permission denied for table session_exercises';
+
+/** Every op the queue holds for one row, oldest rev first. */
+async function opsFor(table: SyncTable, rowId: string): Promise<readonly PendingSyncOp[]> {
+  const ops = await storage.sync.queue().allOps();
+  return ops
+    .filter((op) => op.table === table && op.rowId === rowId)
+    .toSorted((left, right) => left.rev - right.rev);
+}
+
+/** Burns one queued op's retry budget, exactly as `maxAttempts` rejected passes would. */
+async function capOp(
+  table: SyncTable,
+  rowId: string,
+  lastError: string,
+): Promise<PendingSyncOp> {
+  const [op] = await opsFor(table, rowId);
+  if (op === undefined) throw new Error(`${table}:${rowId} has no queued op`);
+  const capped: PendingSyncOp = { ...op, attempts: DEFAULT_MAX_ATTEMPTS, lastError };
+  await storage.sync.queue().putOps([capped]);
+  return capped;
+}
+
+describe('T6/S18 a capped parent is offered again when a queued child needs it', () => {
+  it('restamps the exercise session, and the set reaches the cloud after it', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const parent = session.exercises[0]!;
+    const confirmed = setRecord();
+    await storage.sessions.confirmSet(session.id, parent.id, confirmed);
+    const capped = await capOp('session_exercises', parent.id, NOT_NULL_KEY);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S18: the foreign key L10 reports is never asked. The parent was offered again, and
+    // dependency order sent it before the child.
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(database.upserts.map((entry) => entry.table)).toEqual([
+      'sessions',
+      'session_exercises',
+      'sets',
+    ]);
+    expect(database.rows('session_exercises').map((row) => row['id'])).toEqual([
+      `${USER_ID}:${parent.id}`,
+    ]);
+    expect(database.rows('sets').map((row) => row['id'])).toEqual([`${USER_ID}:${confirmed.id}`]);
+    expect(result.pushed).toBe(3);
+
+    // S18: the offer is fresh because the row went through the normal stamped write — one
+    // rev above the op that had spent its budget, and that is the rev the wire carries.
+    expect(database.rows('session_exercises')[0]?.['rev']).toBe(capped.rev + 1);
+  });
+
+  it('writes the restamp through the queue: a new rev and an op with zero attempts (S18)', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const parent = session.exercises[0]!;
+    const confirmed = setRecord();
+    await storage.sessions.confirmSet(session.id, parent.id, confirmed);
+    const capped = await capOp('session_exercises', parent.id, NOT_NULL_KEY);
+
+    const repair = storage.sync.repairChildRows?.bind(storage.sync);
+    expect(repair).toBeDefined();
+    await repair!(T0);
+
+    const ops = await opsFor('session_exercises', parent.id);
+    // One op, not two: the newer rev supersedes the spent one.
+    expect(ops).toHaveLength(1);
+    expect(ops[0]?.rev).toBe(capped.rev + 1);
+    expect(ops[0]?.attempts).toBe(0);
+    expect(ops[0]?.lastError).toBeNull();
+    // And the row itself took the new rev, so the wire describes what the store holds.
+    expect((await storage.sync.readSyncRow('session_exercises', parent.id))?.sync.rev).toBe(
+      capped.rev + 1,
+    );
+    // The child was never touched: it did not have to be.
+    expect((await opsFor('sets', confirmed.id)).map((op) => op.rev)).toEqual([1]);
+  });
+
+  it('restamps one parent once per pass, however many children need it (S20)', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const parent = session.exercises[0]!;
+    await storage.sessions.confirmSet(session.id, parent.id, setRecord({ index: 1 }));
+    await storage.sessions.confirmSet(session.id, parent.id, setRecord({ index: 2 }));
+    const capped = await capOp('session_exercises', parent.id, NOT_NULL_KEY);
+
+    const repair = storage.sync.repairChildRows?.bind(storage.sync);
+    expect(repair).toBeDefined();
+    const report = await repair!(T0);
+
+    // S20: two queued children, one restamp, and nothing withheld.
+    expect(report).toEqual({ repaired: [], unrecoverable: [] });
+    expect((await opsFor('session_exercises', parent.id)).map((op) => op.rev)).toEqual([
+      capped.rev + 1,
+    ]);
+    expect((await storage.sync.readSyncRow('session_exercises', parent.id))?.sync.rev).toBe(
+      capped.rev + 1,
+    );
+
+    // S20: the next pass finds the offer fresh and writes nothing at all.
+    const settled = {
+      row: await storage.sync.readSyncRow('session_exercises', parent.id),
+      ops: await storage.sync.queue().allOps(),
+    };
+    expect(await repair!(days(1))).toEqual({ repaired: [], unrecoverable: [] });
+    expect(await storage.sync.readSyncRow('session_exercises', parent.id)).toEqual(settled.row);
+    expect(await storage.sync.queue().allOps()).toEqual(settled.ops);
+  });
+
+  it('leaves a parent capped for a reason this device cannot fix alone (S19)', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const parent = session.exercises[0]!;
+    await storage.sessions.confirmSet(session.id, parent.id, setRecord());
+    const capped = await capOp('session_exercises', parent.id, NOT_OUR_CONSTRAINT);
+    const before = await storage.sync.readSyncRow('session_exercises', parent.id);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S19: bounded, not a loop. Not a constraint this device repairs, so no new rev and no
+    // fresh budget; the parent keeps what five rejected passes decided.
+    expect(await opsFor('session_exercises', parent.id)).toEqual([capped]);
+    expect(await storage.sync.readSyncRow('session_exercises', parent.id)).toEqual(before);
+    expect(database.rows('session_exercises')).toEqual([]);
+
+    // The child is still offered and the cloud still refuses it: the owner's state is
+    // reported honestly instead of being retried forever behind a restamp.
+    expect(database.rejections).toEqual([
+      'insert or update on table "sets" violates foreign key constraint "sets_exercise_session_fkey"',
+    ]);
+    expect(result.failures.map((entry) => entry.stage)).toContain('push');
+  });
+
+  it('restamps a capped session, so its exercise sessions reach the cloud too (S15 link)', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const child = session.exercises[0]!;
+    await storage.sessions.confirmSet(session.id, child.id, setRecord());
+    // The same spent op, one level up: `sessions` is the parent of `session_exercises`.
+    const capped = await capOp('sessions', session.id, NOT_NULL_KEY);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(database.upserts.map((entry) => entry.table)).toEqual([
+      'sessions',
+      'session_exercises',
+      'sets',
+    ]);
+    // One restamp per link direction, through the same stamped write.
+    expect(database.rows('sessions')[0]?.['rev']).toBe(capped.rev + 1);
+    expect(result.pushed).toBe(3);
   });
 });
