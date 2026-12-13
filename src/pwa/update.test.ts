@@ -13,15 +13,18 @@ import { appUpdateWatch, registerServiceWorker, type ServiceWorkerEnvironment } 
 interface FakeContainer {
   readonly container: ServiceWorkerContainer;
   readonly registered: string[];
+  readonly options: unknown[];
 }
 
 function fakeContainer(): FakeContainer {
   const registered: string[] = [];
+  const options: unknown[] = [];
   const container = {
     controller: null,
     addEventListener: () => undefined,
-    register: (url: string) => {
+    register: (url: string, registrationOptions?: unknown) => {
       registered.push(url);
+      options.push(registrationOptions);
       return Promise.resolve({
         waiting: null,
         installing: null,
@@ -30,7 +33,7 @@ function fakeContainer(): FakeContainer {
       });
     },
   };
-  return { container: container as unknown as ServiceWorkerContainer, registered };
+  return { container: container as unknown as ServiceWorkerContainer, registered, options };
 }
 
 function environment(
@@ -64,6 +67,11 @@ describe('registerServiceWorker', () => {
     registerServiceWorker(env);
 
     expect(fake.registered).toEqual(['/rupfit/sw.js']);
+    // GitHub Pages serves `sw.js` with `Cache-Control: max-age=600`, so a registration
+    // that honours the HTTP cache can miss a deploy for ten minutes and never report a
+    // waiting worker — the banner then never appears. `updateViaCache: 'none'` is what
+    // makes the next launch ask the network.
+    expect(fake.options).toEqual([{ updateViaCache: 'none' }]);
   });
 });
 

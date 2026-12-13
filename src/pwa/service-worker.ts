@@ -16,6 +16,9 @@
  * - A waiting worker is *reported*, never activated behind the owner's back. The screen
  *   decides when to send `SKIP_WAITING`, and only while no session is running
  *   (`src/features/profile/update-state.ts`).
+ * - The worker script is fetched past the HTTP cache (`updateViaCache: 'none'`). GitHub
+ *   Pages serves `sw.js` with `Cache-Control: max-age=600`, so honouring the cache let a
+ *   deploy go unnoticed for ten minutes and the update banner never appeared.
  *
  * The workbox-generated worker answers `{ type: 'SKIP_WAITING' }` by calling
  * `skipWaiting()`, which is what makes the `controllerchange` that follows a reload.
@@ -96,7 +99,7 @@ export function createServiceWorkerWatch(options: UpdateWatchOptions): UpdateWat
       }
 
       container
-        .register(scriptUrl)
+        .register(scriptUrl, { updateViaCache: 'none' })
         .then((registered) => {
           registration = registered;
           publish({ registered: true, waiting: registered.waiting !== null });
