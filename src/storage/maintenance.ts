@@ -29,6 +29,13 @@
  *    sentence that says which row and why (S8).
  * 4. **A healthy store is not touched at all** — no write, no op (S10). A tombstone is
  *    skipped too: it is already deleted remotely, and rewriting it would resurrect it.
+ * 5. **Its children leave the queue with it** (S11, L7). A `sets` row is refused by
+ *    `sets_exercise_session_fkey` when the exercise session it names never reached the
+ *    cloud, and the per-batch withholding guard cannot see that parent at all: it is not
+ *    in the batch *or* in the offer. So every set whose `exerciseSessionId` is a row this
+ *    pass could not repair is taken out of the queue too, named one sentence per row, and
+ *    kept in the store. Only from an *unrecoverable* parent: a repaired one carries its
+ *    children to the cloud, and they keep their place.
  */
 
 import { OUTBOX_OP_PREFIX } from './constants';
@@ -69,6 +76,9 @@ export async function scanOrphans(database: Database): Promise<OrphanReport> {
 /** The table the repair is about. One table, because it is the one that lost the link. */
 const TABLE: SyncTable = 'session_exercises';
 
+/** The table whose rows hang from it, and follow it out of the queue when it cannot go. */
+const CHILD: SyncTable = 'sets';
+
 /** The stores the repair reads and writes: the child, both parents, and the queue. */
 const REPAIR_STORES: readonly StoreName[] = ['exerciseSessions', 'sets', 'sessions', 'meta'];
 
@@ -106,11 +116,29 @@ export async function repairChildRows(
         // the one that names it. Once it is out, there is nothing left to withhold — a
         // card that stayed red over a row nobody is sending again would be the dead end
         // this repair exists to end (L6).
-        if (await dequeue(tx, TABLE, row.id)) {
+        //
+        // S11: the sets that hang from this row are taken out of the queue in the same
+        // pass and in the same scan. Sending one would ask the cloud to accept a child
+        // whose parent this device cannot express, and the answer is
+        // `sets_exercise_session_fkey` (L7) — a rejection about nothing the owner can fix.
+        const children = sets.filter((set) => set.exerciseSessionId === row.id);
+        const removed = await dequeueRows(tx, [
+          { table: TABLE, rowId: row.id },
+          ...children.map((set) => ({ table: CHILD, rowId: set.id })),
+        ]);
+        if (removed.has(`${TABLE}:${row.id}`)) {
           unrecoverable.push({
             table: TABLE,
             rowId: row.id,
             message: unrecoverableMessage(row.id, sessionId),
+          });
+        }
+        for (const set of children) {
+          if (!removed.has(`${CHILD}:${set.id}`)) continue;
+          unrecoverable.push({
+            table: CHILD,
+            rowId: set.id,
+            message: cascadedMessage(set.id, row.id),
           });
         }
         continue;
@@ -164,29 +192,51 @@ function unrecoverableMessage(rowId: string, sessionId: string | null): string {
 }
 
 /**
- * Removes every queued op of one row, inside the repair's own transaction, and answers
- * whether there was one. Only the ops of *this* row: the table keeps syncing, and one row
- * this device cannot express is not a reason to hold back the rest of it (S8).
+ * Why a set went out of the queue with its parent: the same local vocabulary, and one
+ * sentence for this row. It was never sent, so nothing about it is a cloud rejection.
  */
-async function dequeue(tx: WriteTx, table: SyncTable, rowId: string): Promise<boolean> {
+function cascadedMessage(rowId: string, parentId: string): string {
+  return `${rowId} belongs to ${parentId}, which this device cannot send: not queued`;
+}
+
+/**
+ * Removes every queued op of these rows, inside the repair's own transaction, and answers
+ * which of them had one — `table:rowId`. Only the ops of *these* rows: a table keeps
+ * syncing, and one row this device cannot express is not a reason to hold back the rest of
+ * it (S8).
+ *
+ * One scan of the queue for the whole group, so a parent and every set that hangs from it
+ * cost no more reading than the single row did before the cascade existed (S11).
+ */
+async function dequeueRows(
+  tx: WriteTx,
+  rows: readonly { readonly table: SyncTable; readonly rowId: string }[],
+): Promise<ReadonlySet<string>> {
+  const removed = new Set<string>();
+  if (rows.length === 0) return removed;
+  const wanted = new Set(rows.map((row) => `${row.table}:${row.rowId}`));
   const meta = keyedStore(tx.objectStore('meta'));
-  let removed = false;
   for (const raw of await meta.getAll()) {
-    const key = queuedOpKeyOf(raw, table, rowId);
-    if (key === null) continue;
-    await meta.delete(key);
-    removed = true;
+    const op = queuedOpOf(raw);
+    if (op === null) continue;
+    const id = `${op.table}:${op.rowId}`;
+    if (!wanted.has(id)) continue;
+    await meta.delete(op.key);
+    removed.add(id);
   }
   return removed;
 }
 
-/** The `meta` key of a queued op for this row, or `null` for any other row. */
-function queuedOpKeyOf(raw: unknown, table: SyncTable, rowId: string): string | null {
+/** The queued op a `meta` row holds, or `null` for any other row of that store. */
+function queuedOpOf(
+  raw: unknown,
+): { readonly key: string; readonly table: SyncTable; readonly rowId: string } | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const candidate = raw as { readonly key?: unknown; readonly value?: unknown };
   if (typeof candidate.key !== 'string' || !candidate.key.startsWith(OUTBOX_OP_PREFIX)) return null;
   const op = candidate.value;
   if (typeof op !== 'object' || op === null) return null;
   const pending = op as { readonly table?: unknown; readonly rowId?: unknown };
-  return pending.table === table && pending.rowId === rowId ? candidate.key : null;
+  if (typeof pending.table !== 'string' || typeof pending.rowId !== 'string') return null;
+  return { key: candidate.key, table: pending.table as SyncTable, rowId: pending.rowId };
 }

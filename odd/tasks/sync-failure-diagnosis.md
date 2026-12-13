@@ -110,3 +110,29 @@ alone (same `rev`, no new op).
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T3 | S7-S10 | a local repair over the real store, called before the push offers the table, with `fake-indexeddb` tests | — |
+
+**L7 (owner, 2026-12-13, after T2+T3 shipped):** the error moved table, which is the proof
+T3 works where it could: `push sets: sets: insert or update on table "sets" violates foreign
+key constraint "sets_exercise_session_fkey"`. The session_exercises rows that could be
+repaired reached the cloud; what is left is a `sets` row whose `exercise_session_id` names an
+exercise session that T3 found unrecoverable and took out of the queue — so the child was
+still offered and the cloud refused it by foreign key. This is the cascade the T3 handoff
+flagged as not done, and L7 is the evidence that it is needed.
+
+## T4 — an unrecoverable parent takes its children with it
+
+**S11.** When the repair cannot recover a stored `exerciseSessions` row, every `sets` row
+whose `exerciseSessionId` is that row is taken out of the queue with it and named in the same
+local vocabulary — one sentence per row, never a cloud rejection. The cloud must not be asked
+to accept a child whose parent this device cannot express.
+
+**S12.** A cascade is not a delete: both rows stay in the store, the sets whose parent *is*
+recoverable keep their place in the queue, and a second pass writes nothing new (idempotent).
+
+**S13.** The next pass after a cascade settles: no `remote` failure remains for that table,
+so the card can reach a state the owner can read — even if it still counts the withheld rows
+as pending.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T4 | S11-S13 | extend `repairChildRows` in `src/storage/maintenance.ts`, reproduce the FK with a fake Postgres over the real store | — |

@@ -489,15 +489,42 @@ const NOT_NULL: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The foreign keys this fake enforces, and the constraint names Supabase generated. The
+ * `sets` one is quoted verbatim from the owner's project (L7 of
+ * `odd/tasks/sync-failure-diagnosis.md`): a `sets` row whose exercise session the cloud
+ * never received is refused, whatever its own columns look like.
+ */
+const FOREIGN_KEYS: Readonly<
+  Record<
+    string,
+    readonly { readonly column: string; readonly parent: string; readonly constraint: string }[]
+  >
+> = {
+  sets: [
+    { column: 'session_id', parent: 'sessions', constraint: 'sets_session_id_fkey' },
+    {
+      column: 'exercise_session_id',
+      parent: 'session_exercises',
+      constraint: 'sets_exercise_session_fkey',
+    },
+  ],
+};
+
+/**
  * Postgres, as far as this file needs it: it records the payload and answers the exact
- * constraint the owner's project answered — `null value in column "session_id" of
- * relation "session_exercises" violates not-null constraint` — when a row arrives
- * without a required column. That is L3 of `odd/tasks/sync-failure-diagnosis.md`.
+ * constraints the owner's project answered — `null value in column "session_id" of
+ * relation "session_exercises" violates not-null constraint` (L3) for a row that arrived
+ * without a required column, and `insert or update on table "sets" violates foreign key
+ * constraint "sets_exercise_session_fkey"` (L7) for a child whose parent never arrived.
+ * A test can therefore prove a rejection was not provoked instead of trusting the guard
+ * that was supposed to withhold the row.
  */
 class FakePostgres {
   readonly upserts: { readonly table: string; readonly rows: readonly Record<string, unknown>[] }[] = [];
   /** Every constraint rejection, so a test can prove the push provoked none. */
   readonly rejections: string[] = [];
+  /** The local ids the tables hold, so a child can be checked against its parent. */
+  private readonly held = new Map<string, Set<string>>();
 
   readonly auth = {
     getSession: () =>
@@ -506,6 +533,21 @@ class FakePostgres {
 
   rows(table: string): readonly Record<string, unknown>[] {
     return this.upserts.filter((entry) => entry.table === table).flatMap((entry) => entry.rows);
+  }
+
+  /** Whether `table` holds this row; the wire id carries the owner, the table does not. */
+  private holds(table: string, value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    const local = value.startsWith(`${USER_ID}:`) ? value.slice(USER_ID.length + 1) : value;
+    return this.held.get(table)?.has(local) === true;
+  }
+
+  private hold(table: string, id: unknown): void {
+    if (typeof id !== 'string') return;
+    const local = id.startsWith(`${USER_ID}:`) ? id.slice(USER_ID.length + 1) : id;
+    const ids = this.held.get(table) ?? new Set<string>();
+    ids.add(local);
+    this.held.set(table, ids);
   }
 
   from(table: string): unknown {
@@ -520,6 +562,16 @@ class FakePostgres {
             return Promise.resolve({ error: { message } });
           }
         }
+        for (const key of FOREIGN_KEYS[table] ?? []) {
+          const offender = rows.find((row) => !this.holds(key.parent, row[key.column]));
+          if (offender !== undefined) {
+            // Verbatim: this is the sentence the owner's card showed.
+            const message = `insert or update on table "${table}" violates foreign key constraint "${key.constraint}"`;
+            this.rejections.push(message);
+            return Promise.resolve({ error: { message } });
+          }
+        }
+        for (const row of rows) this.hold(table, row['id']);
         return Promise.resolve({ error: null });
       },
       // The pass pulls after it pushes; this fake answers "nothing newer" so the push is
@@ -1003,5 +1055,133 @@ describe('T3/S8 a row whose parent is not on this device either', () => {
     );
     expect(database.rows('session_exercises')).toEqual([]);
     expect(database.rejections).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ T4 / S11-S13 */
+
+/**
+ * The shape L7 reports, over the real store: the child is intact and the parent is stored,
+ * but the parent cannot be put back together — its link names a session this device no
+ * longer holds — so the repair takes it out of the queue. Only the child was left in it,
+ * and the cloud answered `sets_exercise_session_fkey`. S11 is the cascade that closes that.
+ */
+async function storeUnrecoverableLegacyPair(healthySessionId: string): Promise<void> {
+  await storeLegacyExerciseSession('legacy-exercise-session');
+  const legacy = await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session');
+  if (legacy === undefined) throw new Error('the legacy exercise session is not stored');
+  // The link is on the row; the date it mirrors is not, and the session it names is not on
+  // this device, so no stored fact can finish the row.
+  await raw.put('exerciseSessions', { ...legacy.record, sessionId: 'session-not-here' });
+  // The owner's set, whose own two links are intact: this is the pushable child of an
+  // unexpressible parent — the exact row the foreign key refused.
+  await raw.put('sets', {
+    id: 'legacy-set',
+    exerciseSessionId: 'legacy-exercise-session',
+    sessionId: healthySessionId,
+    index: 1,
+    weightKg: 40,
+    targetReps: 8,
+    actualReps: 8,
+    effort: null,
+    discomfort: null,
+    confirmedAt: T0,
+  });
+  await stampAsMigrated('session_exercises', 'legacy-exercise-session');
+  await stampAsMigrated('sets', 'legacy-set');
+}
+
+describe('T4/S11 an unrecoverable parent takes its children with it', () => {
+  it('leaves the sets out of the queue, so the foreign key is never asked', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const healthy = session.exercises[0]!;
+    const healthySet = setRecord();
+    await storage.sessions.confirmSet(session.id, healthy.id, healthySet);
+    await storeUnrecoverableLegacyPair(session.id);
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S13: the row that used to be offered is not offered at all, so the cloud never
+    // answered `insert or update on table "sets" violates foreign key constraint
+    // "sets_exercise_session_fkey"` — the message L7 reports.
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('sets').map((row) => row['id'])).toEqual([`${USER_ID}:${healthySet.id}`]);
+    expect(
+      result.failures.filter((entry) => entry.table === 'sets' && entry.stage === 'push'),
+    ).toEqual([]);
+
+    // S11: the child is named once, in this device's vocabulary — `queue`, never `remote`.
+    const cascaded = result.failures.filter((entry) => entry.table === 'sets');
+    expect(cascaded).toHaveLength(1);
+    expect(cascaded[0]?.stage).toBe('queue');
+    expect(cascaded[0]?.message).toBe(
+      'legacy-set belongs to legacy-exercise-session, which this device cannot send: not queued',
+    );
+
+    // S12: a cascade is not a delete, and the healthy set was delivered.
+    expect(await raw.count('sets')).toBe(2);
+    expect(
+      (await storage.sync.readSyncRow('sets', 'legacy-set'))?.record['exerciseSessionId'],
+    ).toBe('legacy-exercise-session');
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain('legacy-set');
+    expect(result.pushed).toBe(3);
+
+    // S13: the pass after the cascade settles — nothing is accused again, on any table.
+    const second = await pushTo(database, { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(database.rejections).toEqual([]);
+  });
+
+  it('cascades once: the next pass writes no op and changes no rev', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    const healthy = session.exercises[0]!;
+    const healthySet = setRecord({ weightKg: 60 });
+    await storage.sessions.confirmSet(session.id, healthy.id, healthySet);
+    await storeUnrecoverableLegacyPair(session.id);
+
+    const repair = storage.sync.repairChildRows?.bind(storage.sync);
+    expect(repair).toBeDefined();
+    const report = await repair!(T0);
+
+    // S11: one sentence per row, naming both rows of the pair.
+    const named = report.unrecoverable.map((defect) => `${defect.table}:${defect.rowId}`);
+    expect(named).toHaveLength(2);
+    expect(named).toContain('session_exercises:legacy-exercise-session');
+    expect(named).toContain('sets:legacy-set');
+
+    // S12: nothing deleted, and nothing rewritten.
+    const keptSet = await storage.sync.readSyncRow('sets', 'legacy-set');
+    expect(keptSet?.sync.rev).toBe(1);
+    expect(keptSet?.record['sessionId']).toBe(session.id);
+    expect(await raw.count('sets')).toBe(2);
+    expect(await raw.count('exerciseSessions')).toBe(2);
+
+    const ops = (await storage.sync.queue().allOps()).map((op) => op.rowId);
+    expect(ops).not.toContain('legacy-set');
+    expect(ops).not.toContain('legacy-exercise-session');
+    // A set whose own parent is recoverable keeps its place in the queue.
+    expect(ops).toContain(healthySet.id);
+
+    const before = {
+      set: keptSet,
+      exerciseSession: await storage.sync.readSyncRow(
+        'session_exercises',
+        'legacy-exercise-session',
+      ),
+      ops: await storage.sync.queue().allOps(),
+    };
+
+    clock = days(1);
+    const second = await repair!(days(1));
+
+    expect(second).toEqual({ repaired: [], unrecoverable: [] });
+    expect(await storage.sync.readSyncRow('sets', 'legacy-set')).toEqual(before.set);
+    expect(
+      await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session'),
+    ).toEqual(before.exerciseSession);
+    expect(await storage.sync.queue().allOps()).toEqual(before.ops);
   });
 });
