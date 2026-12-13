@@ -217,6 +217,26 @@ export interface StoredSyncRow {
 }
 
 /**
+ * One stored row the repair of S7-S9 cannot put back together (odd/tasks/
+ * sync-failure-diagnosis.md T3).
+ *
+ * `message` is the sentence the card prints for it, written here because this is the only
+ * place that knows *why* the row cannot be repaired. It is this device's news: the row was
+ * never sent, so it is never a cloud rejection.
+ */
+export interface ChildRowDefect {
+  readonly table: SyncTable;
+  readonly rowId: string;
+  readonly message: string;
+}
+
+/** What one repair pass did: which rows it put back together, and which it could not. */
+export interface ChildRowRepairReport {
+  readonly repaired: readonly string[];
+  readonly unrecoverable: readonly ChildRowDefect[];
+}
+
+/**
  * The sync read/write surface — deliberately not on `StoragePort`.
  *
  * A screen holds a `StoragePort`, so it cannot reach these methods at all: that is what
@@ -240,6 +260,15 @@ export interface SyncStoragePort {
   readPushWatermark(table: SyncTable): Promise<EpochMs | null>;
   /** Only ever moves forward: a re-push must not rewind a table. */
   writePushWatermark(table: SyncTable, at: EpochMs): Promise<void>;
+  /**
+   * S7-S9: repairs the child rows a legacy build stored without their parent link, from
+   * what this device still knows, and takes out of the queue the ones it cannot repair.
+   *
+   * Optional, and its absence is a supported answer: a store that cannot scan needs no
+   * repair, because the push withholds such a row instead of sending it into a not-null
+   * violation (`src/cloud/remote.ts`, S6). The repair is the cure; the withhold is the net.
+   */
+  repairChildRows?(at: EpochMs): Promise<ChildRowRepairReport>;
   /** The pending queue, in the shape `src/cloud/outbox.ts` consumes. */
   queue(): SyncOutboxStorePort;
 }

@@ -184,7 +184,10 @@ describe('pushRows, the request it actually sends', () => {
   it('sends the session user id in the payload of every table', async () => {
     const client = new FakeClient();
     const tables: readonly SyncTable[] = ['profiles', 'exercises', 'sets', 'activities'];
-    const rows = tables.map((table) => row(table, `${table}-1`));
+    // A `sets` row is only sendable with both of its links (S6, at the end of this file).
+    const values = (table: SyncTable): SyncRowValues =>
+      table === 'sets' ? { exerciseSessionId: 'exercise-session-1', sessionId: 'session-1' } : {};
+    const rows = tables.map((table) => row(table, `${table}-1`, values(table)));
 
     const outcome = await remote(client).pushRows(rows);
 
@@ -341,7 +344,9 @@ describe('pushRows, the request it actually sends', () => {
     const client = new FakeClient();
     client.throwTable = 'sets';
 
-    const outcome = await remote(client).pushRows([row('sets', 'set-1')]);
+    const outcome = await remote(client).pushRows([
+      row('sets', 'set-1', { exerciseSessionId: 'exercise-session-1', sessionId: 'session-1' }),
+    ]);
 
     expect(outcome).toEqual({ acknowledged: [], error: 'sets: socket closed' });
   });
@@ -354,5 +359,123 @@ describe('pushRows, the request it actually sends', () => {
     expect(outcome).toEqual({ acknowledged: [], error: null });
     expect(client.upserts).toEqual([]);
     expect(client.sessionReads()).toBe(0);
+  });
+});
+
+/**
+ * The rows a push may not send — odd/tasks/sync-failure-diagnosis.md T2, specs S5 and S6.
+ *
+ * The owner's very first sync answered
+ * `null value in column "session_id" of relation "session_exercises" violates not-null
+ * constraint`. `encodeRow` omits an `undefined` field, the column is `not null` with no
+ * default, and the row that carried no link was a stored child row of an older shape that
+ * `migrateHistory` had stamped and queued. Sending it again would fail identically on
+ * every pass, forever; dropping it would lose the owner's work without a word. So it is
+ * withheld and named.
+ */
+describe('pushRows, the rows it withholds instead of sending into a rejection', () => {
+  const SESSION: SyncRowValues = {
+    planDayId: 'day-1',
+    dayNameSnapshot: 'DÍA A',
+    scheduledDate: NOW,
+    startedAt: null,
+    endedAt: null,
+    phase: { kind: 'normal' },
+    status: 'completed',
+    deletionPending: false,
+  };
+
+  const EXERCISE_SESSION: SyncRowValues = {
+    sessionId: 'session-1',
+    sessionDate: NOW,
+    order: 1,
+    exerciseId: null,
+    exerciseNameSnapshot: 'Prensa',
+    prescription: { sets: 3, repRange: { lowerBound: 6, upperBound: 10 }, targetRIR: { lowerBound: 1, upperBound: 3 }, restSeconds: 120 },
+    recommendation: null,
+    decision: null,
+    recommendedWeightKg: null,
+    usedWeightKg: 40,
+    loadDeltaKg: null,
+    status: 'done',
+    completedAt: NOW,
+  };
+
+  const SET: SyncRowValues = {
+    exerciseSessionId: 'exercise-session-1',
+    sessionId: 'session-1',
+    index: 1,
+    weightKg: 40,
+    targetReps: 8,
+    actualReps: 8,
+    effort: null,
+    discomfort: null,
+    confirmedAt: NOW,
+  };
+
+  it('withholds a session_exercises row with no sessionId, and names the link', async () => {
+    const client = new FakeClient();
+    const { sessionId: _dropped, ...orphan } = EXERCISE_SESSION;
+    const broken = row('session_exercises', 'exercise-session-1', orphan);
+
+    const outcome = await remote(client).pushRows([broken]);
+
+    // Nothing reached the wire for that row: the payload would have had a hole in it.
+    expect(client.upserts).toEqual([]);
+    expect(outcome.acknowledged).toEqual([]);
+    expect(outcome.error).toBe(
+      'exercise-session-1 has no sessionId, so the cloud would reject it: not sent',
+    );
+  });
+
+  it('withholds a session_exercises row whose denormalised date is gone', async () => {
+    const client = new FakeClient();
+    const { sessionDate: _dropped, ...undated } = EXERCISE_SESSION;
+
+    const outcome = await remote(client).pushRows([
+      row('session_exercises', 'exercise-session-1', undated),
+    ]);
+
+    expect(client.upserts).toEqual([]);
+    expect(outcome.error).toBe(
+      'exercise-session-1 has no sessionDate, so the cloud would reject it: not sent',
+    );
+  });
+
+  it('still sends the sound rows of the batch, and withholds the set of the broken parent', async () => {
+    const client = new FakeClient();
+    const session = row('sessions', 'session-1', SESSION);
+    const { sessionId: _dropped, ...orphan } = EXERCISE_SESSION;
+    const orphaned = row('session_exercises', 'exercise-session-1', orphan);
+    // Its own links are intact: only its parent is unusable. Sending it would trade the
+    // not-null violation for a foreign-key one.
+    const hanging = row('sets', 'set-1', { ...SET, exerciseSessionId: 'exercise-session-1' });
+
+    const outcome = await remote(client).pushRows([session, orphaned, hanging]);
+
+    expect(client.upserts.map((call) => call.table)).toEqual(['sessions']);
+    expect(outcome.acknowledged).toEqual([session.id]);
+    // One sentence, the root cause: the parent's missing link.
+    expect(outcome.error).toBe(
+      'exercise-session-1 has no sessionId, so the cloud would reject it: not sent',
+    );
+  });
+
+  it('withholds a plan_item with no planDayId, and leaves a complete child row untouched', async () => {
+    const client = new FakeClient();
+    const orphan = row('plan_items', 'item-1', { order: 1, exerciseNameSnapshot: 'Press' });
+    const sound = row('session_exercises', 'exercise-session-1', EXERCISE_SESSION);
+
+    const outcome = await remote(client).pushRows([orphan, sound]);
+
+    expect(client.upserts.map((call) => call.table)).toEqual(['session_exercises']);
+    expect(client.upserts[0]?.rows[0]).toMatchObject({
+      session_id: `${USER_ID}:session-1`,
+      session_date: NOW,
+    });
+    expect(outcome.acknowledged).toEqual([sound.id]);
+    expect(outcome.error).toBe(
+      'item-1 has no planDayId, so the cloud would reject it: not sent',
+    );
   });
 });

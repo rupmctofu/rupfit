@@ -18,9 +18,14 @@
 import { META_KEYS } from '../constants';
 import type { Database } from '../db';
 import type { EpochMs, Uuid } from '../entities';
+import { repairChildRows as repairLegacyChildRows } from '../maintenance';
 import { isTombstone, stripSync, syncOf } from '../mappers';
 import type { MetaRow, PendingSyncOp, SyncMeta, SyncWatermarks } from '../records';
-import type { StoredSyncRow, SyncStoragePort } from '../port';
+import type {
+  ChildRowRepairReport,
+  StoredSyncRow,
+  SyncStoragePort,
+} from '../port';
 import type { SyncTable } from '../../cloud/types';
 import {
   keyedStore,
@@ -239,6 +244,16 @@ export class SyncRepository implements SyncStoragePort {
 
   writePushWatermark(table: SyncTable, at: EpochMs): Promise<void> {
     return this.pending.putWatermark(table, at);
+  }
+
+  /**
+   * S7-S9 of `odd/tasks/sync-failure-diagnosis.md`: the legacy child rows are put back
+   * together here, before a push offers them, through the same stamped write every other
+   * repository uses — the queue sink is this device's own, and the instant is the
+   * caller's, so nothing in the store reads a clock.
+   */
+  repairChildRows(at: EpochMs): Promise<ChildRowRepairReport> {
+    return repairLegacyChildRows(this.database, { queue: this.pending, now: () => at });
   }
 
   queue(): SyncOutboxStorePort {

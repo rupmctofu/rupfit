@@ -24,11 +24,20 @@ import {
   isStorageError,
   META_KEYS,
   OUTBOX_OP_PREFIX,
+  pendingOp,
   type IndexedDbStorage,
   type PendingSyncOp,
   type StoredSyncRow,
   type SyncQueueSink,
 } from '../../src/storage';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Database } from '../../supabase/types';
+import { applyToStorage, localStoreOf, syncedValues } from '../../src/cloud/apply';
+import type { SyncTable } from '../../src/cloud/types';
+import { memorySyncStore } from '../../src/cloud/outbox';
+import { SupabaseSyncRemote } from '../../src/cloud/remote';
+import { createSyncService } from '../../src/cloud/sync';
+import type { ChildRowRepairPort } from '../../src/cloud/sync';
 import { days, exercise, exerciseSession, freshIndexedDb, openRaw, setRecord, T0, workoutSession, type RawDatabase } from './harness';
 
 /** What the synced column of a stored row looks like, as a test asserts it. */
@@ -465,5 +474,534 @@ describe('T3 the queue op commits with the row', () => {
     const remaining = await queue.allOps();
     expect(remaining.map((op) => op.id)).not.toContain(target.id);
     expect(remaining).toHaveLength(ops.length - 1);
+  });
+});
+
+/* ------------------------------------------------------------------ T2 / S5-S6 */
+
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+/** The not-null columns of the tables a session aggregate touches. */
+const NOT_NULL: Readonly<Record<string, readonly string[]>> = {
+  sessions: ['scheduled_date'],
+  session_exercises: ['session_id', 'session_date'],
+  sets: ['exercise_session_id', 'session_id'],
+};
+
+/**
+ * Postgres, as far as this file needs it: it records the payload and answers the exact
+ * constraint the owner's project answered — `null value in column "session_id" of
+ * relation "session_exercises" violates not-null constraint` — when a row arrives
+ * without a required column. That is L3 of `odd/tasks/sync-failure-diagnosis.md`.
+ */
+class FakePostgres {
+  readonly upserts: { readonly table: string; readonly rows: readonly Record<string, unknown>[] }[] = [];
+  /** Every constraint rejection, so a test can prove the push provoked none. */
+  readonly rejections: string[] = [];
+
+  readonly auth = {
+    getSession: () =>
+      Promise.resolve({ data: { session: { user: { id: USER_ID } } }, error: null }),
+  };
+
+  rows(table: string): readonly Record<string, unknown>[] {
+    return this.upserts.filter((entry) => entry.table === table).flatMap((entry) => entry.rows);
+  }
+
+  from(table: string): unknown {
+    return {
+      upsert: (rows: readonly Record<string, unknown>[]) => {
+        this.upserts.push({ table, rows: rows.map((row) => ({ ...row })) });
+        for (const column of NOT_NULL[table] ?? []) {
+          const offender = rows.find((row) => row[column] === undefined || row[column] === null);
+          if (offender !== undefined) {
+            const message = `null value in column "${column}" of relation "${table}" violates not-null constraint`;
+            this.rejections.push(message);
+            return Promise.resolve({ error: { message } });
+          }
+        }
+        return Promise.resolve({ error: null });
+      },
+      // The pass pulls after it pushes; this fake answers "nothing newer" so the push is
+      // what the assertions see.
+      select: () => {
+        const page = {
+          gte: () => page,
+          or: () => page,
+          order: () => page,
+          limit: () => Promise.resolve({ data: [], error: null }),
+        };
+        return page;
+      },
+    };
+  }
+}
+
+/**
+ * One real pass over the real store, with the real encoder and a fake Postgres.
+ *
+ * `repair` is off by default: that is the pass of T2, where the store offers no repair and
+ * the withholding guard is the only net. `repair: true` wires the store's own repair into
+ * the pass, which is what T3 adds.
+ */
+async function pushTo(database: FakePostgres, options: { readonly repair?: boolean } = {}) {
+  const queue = storage.sync.queue();
+  const repair = options.repair === true ? boundRepair() : undefined;
+  const service = createSyncService({
+    remote: new SupabaseSyncRemote(database as unknown as SupabaseClient<Database>),
+    store: {
+      ...memorySyncStore(),
+      allOps: () => queue.allOps(),
+      putOps: (ops) => queue.putOps(ops),
+      removeOps: (ids) => queue.removeOps(ids),
+    },
+    local: localStoreOf(storage.sync),
+    apply: applyToStorage(storage.sync),
+    ...(repair === undefined ? {} : { repair }),
+    now: () => clock,
+  });
+  return service.pass();
+}
+
+/** The repair the store offers, bound: the pass calls it, the store owns its transaction. */
+function boundRepair(): ChildRowRepairPort {
+  const repair = storage.sync.repairChildRows?.bind(storage.sync);
+  if (repair === undefined) throw new Error('the store offers no child-row repair');
+  return { repairChildRows: repair };
+}
+
+/**
+ * A child row as an older build stored it: an exercise session with neither `sessionId`
+ * nor `sessionDate` (L5). Written raw, because no path of this build writes it.
+ */
+async function storeLegacyExerciseSession(rowId: string): Promise<void> {
+  await raw.put('exerciseSessions', {
+    id: rowId,
+    order: 1,
+    exerciseId: null,
+    exerciseNameSnapshot: 'Prensa',
+    prescription: {
+      sets: 3,
+      repRange: { lowerBound: 6, upperBound: 10 },
+      targetRIR: { lowerBound: 1, upperBound: 3 },
+      restSeconds: 120,
+    },
+    recommendation: null,
+    decision: null,
+    recommendedWeightKg: null,
+    usedWeightKg: 40,
+    loadDeltaKg: null,
+    status: 'done',
+    completedAt: T0,
+  });
+}
+
+/**
+ * The two calls `migrateHistory` makes for a row it finds unstamped
+ * (`src/cloud/migrate.ts:257-296`): the op first, then the row stamped as stored. That is
+ * how a legacy row reaches a push in production, so it is how it reaches one here.
+ */
+async function stampAsMigrated(table: SyncTable, rowId: string): Promise<void> {
+  await storage.sync.queue().putOps([pendingOp({ table, rowId, op: 'upsert', rev: 1, at: T0 })]);
+  const stored = await storage.sync.readSyncRow(table, rowId);
+  if (stored === undefined) throw new Error(`${table}:${rowId} is not stored`);
+  await storage.sync.applySyncRow(table, {
+    table,
+    id: rowId,
+    sync: { rev: 1, updatedAt: T0, deletedAt: null },
+    record: { ...stored.record },
+  });
+}
+
+describe('T2/S5 the session aggregate reaches the cloud with its parent', () => {
+  it('sends the parent local id on every child row, and the exercise session date', async () => {
+    const session = workoutSession({ exercises: [exerciseSession(), exerciseSession()] });
+    await storage.sessions.create(session);
+    const first = session.exercises[0]!;
+    await storage.sessions.confirmSet(session.id, first.id, setRecord());
+
+    const database = new FakePostgres();
+    const result = await pushTo(database);
+
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(result.pushed).toBe(4);
+
+    // S5: `session_id` is the parent's local id on every child row. The wire carries it
+    // with the owner prefix the parent's own `id` carries; the local id is the suffix.
+    const exerciseRows = database.rows('session_exercises');
+    expect(exerciseRows.map((row) => row['session_id'])).toEqual([
+      `${USER_ID}:${session.id}`,
+      `${USER_ID}:${session.id}`,
+    ]);
+    expect(exerciseRows.map((row) => row['session_date'])).toEqual([T0, T0]);
+
+    const setRows = database.rows('sets');
+    expect(setRows).toHaveLength(1);
+    expect(setRows[0]?.['exercise_session_id']).toBe(`${USER_ID}:${first.id}`);
+    // And the set's `session_id` equals the parent of its own exercise session.
+    expect(setRows[0]?.['session_id']).toBe(exerciseRows[0]?.['session_id']);
+  });
+
+  it('holds back a stored child row with no parent link instead of sending a null', async () => {
+    const session = workoutSession({ exercises: [] });
+    await storage.sessions.create(session);
+
+    // An older shape: written before the link and the date were denormalised onto the
+    // child. Nothing local can repair it — the row holds no pointer at all to its
+    // parent — and `migrateHistory` stamps and queues whatever the store holds, which is
+    // how such a row reaches a push.
+    await raw.put('exerciseSessions', {
+      id: 'legacy-exercise-session',
+      order: 1,
+      exerciseId: null,
+      exerciseNameSnapshot: 'Prensa',
+      prescription: {
+        sets: 3,
+        repRange: { lowerBound: 6, upperBound: 10 },
+        targetRIR: { lowerBound: 1, upperBound: 3 },
+        restSeconds: 120,
+      },
+      recommendation: null,
+      decision: null,
+      recommendedWeightKg: null,
+      usedWeightKg: 40,
+      loadDeltaKg: null,
+      status: 'done',
+      completedAt: T0,
+    });
+    // The owner's set, whose own links are intact: it points at the defective parent.
+    await raw.put('sets', {
+      id: 'legacy-set',
+      exerciseSessionId: 'legacy-exercise-session',
+      sessionId: session.id,
+      index: 1,
+      weightKg: 40,
+      targetReps: 8,
+      actualReps: 8,
+      effort: null,
+      discomfort: null,
+      confirmedAt: T0,
+    });
+
+    // `migrateHistory` is what puts such a row on the queue in production
+    // (`src/cloud/migrate.ts:257-296`: `listSyncRows(table, -1)` → `isUnstamped` → `putOps`
+    // → `applySyncRow` with `record: row.record`, the row exactly as it was stored). Its
+    // two calls are made here instead of importing the module, because `src/cloud/migrate.ts`
+    // reads `Storage` and this test project has no DOM lib.
+    const op = pendingOp({
+      table: 'session_exercises',
+      rowId: 'legacy-exercise-session',
+      op: 'upsert',
+      rev: 1,
+      at: T0,
+    });
+    const setOp = pendingOp({ table: 'sets', rowId: 'legacy-set', op: 'upsert', rev: 1, at: T0 });
+    await storage.sync.queue().putOps([op, setOp]);
+    await storage.sync.applySyncRow('session_exercises', {
+      table: 'session_exercises',
+      id: 'legacy-exercise-session',
+      sync: { rev: 1, updatedAt: T0, deletedAt: null },
+      record: { ...(await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session'))!.record },
+    });
+    await storage.sync.applySyncRow('sets', {
+      table: 'sets',
+      id: 'legacy-set',
+      sync: { rev: 1, updatedAt: T0, deletedAt: null },
+      record: { ...(await storage.sync.readSyncRow('sets', 'legacy-set'))!.record },
+    });
+
+    const queuedIds = (await storage.sync.queue().allOps()).map((queued) => queued.rowId);
+    expect(queuedIds).toEqual(
+      expect.arrayContaining(['legacy-exercise-session', 'legacy-set']),
+    );
+
+    const database = new FakePostgres();
+    const result = await pushTo(database);
+
+    // S6: the row the schema would reject is not sent, and neither is the set that hangs
+    // from it — no rejection is provoked, on any table.
+    expect(database.rejections).toEqual([]);
+    expect(database.rows('session_exercises')).toEqual([]);
+    expect(database.rows('sets')).toEqual([]);
+
+    // ...but nothing is dropped in silence either: the pass says which row and which
+    // link, and both rows stay on the device and in the queue.
+    const failure = result.failures.find((entry) => entry.table === 'session_exercises');
+    expect(failure?.stage).toBe('push');
+    expect(failure?.message).toBe(
+      'legacy-exercise-session has no sessionId, so the cloud would reject it: not sent',
+    );
+    expect(await raw.count('exerciseSessions')).toBe(1);
+    expect(await raw.count('sets')).toBe(1);
+    const keptOps = await storage.sync.queue().allOps();
+    expect(keptOps.map((op) => op.rowId)).toEqual(
+      expect.arrayContaining(['legacy-exercise-session', 'legacy-set']),
+    );
+    expect(keptOps.every((op) => op.attempts === 1 && op.lastError !== null)).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ T3 / S7-S10 */
+
+/**
+ * The cure, over the real store: a legacy `exerciseSessions` row is repaired from what the
+ * store still knows before the push offers it, and one that cannot be repaired is withheld
+ * from the queue with a sentence of this device's own.
+ */
+describe('T3/S7 the legacy child row gets its parent back before the push', () => {
+  it('takes sessionId from its set and session_date from the parent session, then sends both', async () => {
+    const session = workoutSession({ exercises: [] });
+    await storage.sessions.create(session);
+    await storeLegacyExerciseSession('legacy-exercise-session');
+    // The owner's set: its links are intact, and they are the pointer the child lost.
+    await raw.put('sets', {
+      id: 'legacy-set',
+      exerciseSessionId: 'legacy-exercise-session',
+      sessionId: session.id,
+      index: 1,
+      weightKg: 40,
+      targetReps: 8,
+      actualReps: 8,
+      effort: null,
+      discomfort: null,
+      confirmedAt: T0,
+    });
+    await stampAsMigrated('session_exercises', 'legacy-exercise-session');
+    await stampAsMigrated('sets', 'legacy-set');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // S7: the recovered row went through the stamped write — a higher rev, and the op
+    // that write queued is the migration's own, replaced (the count is pinned by the
+    // idempotence test below, where no push drains the queue).
+    const stored = await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session');
+    expect(stored?.sync.rev).toBe(2);
+
+    // What the push offers carries the recovered links, in both halves of the contract.
+    expect(syncedValues('session_exercises', stored!.record)).toMatchObject({
+      sessionId: session.id,
+      sessionDate: T0,
+    });
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+
+    const rows = database.rows('session_exercises');
+    expect(rows.map((row) => row['session_id'])).toEqual([`${USER_ID}:${session.id}`]);
+    expect(rows.map((row) => row['session_date'])).toEqual([T0]);
+    expect(database.rows('sets').map((row) => row['exercise_session_id'])).toEqual([
+      `${USER_ID}:legacy-exercise-session`,
+    ]);
+    // Acknowledged, so nothing of it is left waiting.
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'legacy-exercise-session',
+    );
+  });
+
+  it('repairs once: the second pass finds the row whole, with the same rev and one op', async () => {
+    const session = workoutSession({ exercises: [] });
+    await storage.sessions.create(session);
+    await storeLegacyExerciseSession('legacy-exercise-session');
+    await raw.put('sets', {
+      id: 'legacy-set',
+      exerciseSessionId: 'legacy-exercise-session',
+      sessionId: session.id,
+      index: 1,
+      weightKg: 40,
+      targetReps: 8,
+      actualReps: 8,
+      effort: null,
+      discomfort: null,
+      confirmedAt: T0,
+    });
+    await stampAsMigrated('session_exercises', 'legacy-exercise-session');
+
+    const repair = storage.sync.repairChildRows?.bind(storage.sync);
+    expect(repair).toBeDefined();
+    await repair!(T0);
+
+    const first = await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session');
+    const opsAfterFirst = (await storage.sync.queue().allOps())
+      .filter((op) => op.table === 'session_exercises')
+      .map((op) => op.id);
+    expect(first?.sync.rev).toBe(2);
+    expect(opsAfterFirst).toEqual(['session_exercises:legacy-exercise-session:2']);
+
+    // S9: the second pass has nothing to do, so it writes nothing and queues nothing.
+    clock = days(1);
+    await repair!(days(1));
+
+    const second = await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session');
+    expect(second).toEqual(first);
+    expect(
+      (await storage.sync.queue().allOps())
+        .filter((op) => op.table === 'session_exercises')
+        .map((op) => op.id),
+    ).toEqual(opsAfterFirst);
+  });
+
+  it('changes nothing about a healthy store: no write, no op, no revision', async () => {
+    const session = workoutSession({ exercises: [exerciseSession(), exerciseSession()] });
+    await storage.sessions.create(session);
+    await storage.sessions.confirmSet(session.id, session.exercises[0]!.id, setRecord());
+
+    const before = {
+      sessions: await raw.all('sessions'),
+      exerciseSessions: await raw.all('exerciseSessions'),
+      sets: await raw.all('sets'),
+      ops: await storage.sync.queue().allOps(),
+    };
+
+    await storage.sync.repairChildRows!(T0);
+
+    expect(await raw.all('sessions')).toEqual(before.sessions);
+    expect(await raw.all('exerciseSessions')).toEqual(before.exerciseSessions);
+    expect(await raw.all('sets')).toEqual(before.sets);
+    expect(await storage.sync.queue().allOps()).toEqual(before.ops);
+  });
+});
+
+describe('T3/S8 a legacy row no set can vouch for is local news, not a cloud rejection', () => {
+  it('keeps it, takes it out of the queue and names it in one sentence, and the rest syncs', async () => {
+    const session = workoutSession({ exercises: [exerciseSession()] });
+    await storage.sessions.create(session);
+    // No set points at it and no parent can be found: nothing here can invent a link.
+    await storeLegacyExerciseSession('legacy-exercise-session');
+    await stampAsMigrated('session_exercises', 'legacy-exercise-session');
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).toContain(
+      'legacy-exercise-session',
+    );
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    // Not dropped: the row is still on this device, byte for byte as the old build left it.
+    const kept = await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session');
+    expect(kept?.record['id']).toBe('legacy-exercise-session');
+    expect(kept?.record).not.toHaveProperty('sessionId');
+    expect(kept?.sync.rev).toBe(1);
+
+    // Not offered for push: the queue no longer holds it, so it cannot burn an attempt.
+    expect((await storage.sync.queue().allOps()).map((op) => op.rowId)).not.toContain(
+      'legacy-exercise-session',
+    );
+
+    // One sentence, naming it, in this device's vocabulary — `queue`, never `remote`.
+    // (`reasonOfStages` in `src/cloud/useSync.ts` answers `remote` only for a `push` or
+    // `pull` stage and `queue` for every other recorded one.)
+    const failures = result.failures.filter((entry) => entry.table === 'session_exercises');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'legacy-exercise-session has no sessionId and no stored set says which session it belongs to: not queued',
+    );
+
+    // S8: no cloud rejection was provoked, and the rest of the table did sync.
+    expect(database.rejections).toEqual([]);
+    const healthyId = session.exercises[0]!.id;
+    expect(database.rows('session_exercises').map((row) => row['id'])).toEqual([
+      `${USER_ID}:${healthyId}`,
+    ]);
+    expect(result.pushed).toBe(2);
+
+    // ...and the next pass is quiet: the row is out of the offer, so nothing accuses it
+    // again and the card can settle instead of staying red over a row nobody is sending.
+    const second = await pushTo(new FakePostgres(), { repair: true });
+    expect(second.failures).toEqual([]);
+    expect(
+      (await storage.sync.readSyncRow('session_exercises', 'legacy-exercise-session'))?.sync.rev,
+    ).toBe(1);
+  });
+});
+
+describe('T3/S7 the repair takes only what the store actually knows', () => {
+  it('recovers the date alone from the parent session when the link is already there', async () => {
+    const session = workoutSession({ exercises: [] });
+    await storage.sessions.create(session);
+    // `sessionId` present, `sessionDate` gone: half a legacy row, and half a repair.
+    await storeLegacyExerciseSession('half-legacy');
+    const stored = await storage.sync.readSyncRow('session_exercises', 'half-legacy');
+    await raw.put('exerciseSessions', { ...stored!.record, sessionId: session.id });
+    await stampAsMigrated('session_exercises', 'half-legacy');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    const repaired = await storage.sync.readSyncRow('session_exercises', 'half-legacy');
+    expect(repaired?.record['sessionDate']).toBe(T0);
+    expect(repaired?.record['sessionId']).toBe(session.id);
+    expect(repaired?.sync.rev).toBe(2);
+    expect(database.rejections).toEqual([]);
+    expect(result.failures).toEqual([]);
+    expect(database.rows('session_exercises').map((row) => row['session_date'])).toEqual([T0]);
+  });
+
+  it('leaves a soft-deleted row alone: a rewrite would clear a deletion with no way back', async () => {
+    // A pull wrote this row deleted, and it is also missing its links. Repairing it would
+    // push an upsert that clears `deleted_at` on the account.
+    await raw.put('exerciseSessions', {
+      id: 'deleted-legacy',
+      order: 1,
+      exerciseNameSnapshot: 'Prensa',
+      prescription: {
+        sets: 3,
+        repRange: { lowerBound: 6, upperBound: 10 },
+        targetRIR: { lowerBound: 1, upperBound: 3 },
+        restSeconds: 120,
+      },
+      recommendation: null,
+      decision: null,
+      recommendedWeightKg: null,
+      usedWeightKg: 40,
+      loadDeltaKg: null,
+      status: 'done',
+      completedAt: T0,
+      sync: { rev: 3, updatedAt: T0, deletedAt: T0 },
+    });
+    const before = await storage.sync.readSyncRow('session_exercises', 'deleted-legacy');
+
+    await storage.sync.repairChildRows!(T0);
+
+    expect(await storage.sync.readSyncRow('session_exercises', 'deleted-legacy')).toEqual(before);
+    expect(await storage.sync.queue().allOps()).toEqual([]);
+  });
+});
+
+describe('T3/S8 a row whose parent is not on this device either', () => {
+  it('names the missing date in its own sentence and keeps the row as it was', async () => {
+    // Its set still says which session it belongs to, and that session is not stored here:
+    // the link is known, the date it mirrors is not.
+    await storeLegacyExerciseSession('orphan-legacy');
+    await raw.put('sets', {
+      id: 'orphan-set',
+      exerciseSessionId: 'orphan-legacy',
+      sessionId: 'session-not-here',
+      index: 1,
+      weightKg: 40,
+      targetReps: 8,
+      actualReps: 8,
+      effort: null,
+      discomfort: null,
+      confirmedAt: T0,
+    });
+    await stampAsMigrated('session_exercises', 'orphan-legacy');
+
+    const database = new FakePostgres();
+    const result = await pushTo(database, { repair: true });
+
+    const kept = await storage.sync.readSyncRow('session_exercises', 'orphan-legacy');
+    expect(kept?.record).not.toHaveProperty('sessionId');
+    expect(kept?.record).not.toHaveProperty('sessionDate');
+    expect(kept?.sync.rev).toBe(1);
+
+    const failures = result.failures.filter((entry) => entry.table === 'session_exercises');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.stage).toBe('queue');
+    expect(failures[0]?.message).toBe(
+      'orphan-legacy has no sessionDate and its session is not stored here: not queued',
+    );
+    expect(database.rows('session_exercises')).toEqual([]);
+    expect(database.rejections).toEqual([]);
   });
 });

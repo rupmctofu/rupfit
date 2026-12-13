@@ -69,9 +69,41 @@ export interface SyncServiceOptions {
   readonly store: SyncStorePort;
   readonly local: LocalStorePort;
   readonly apply: ApplyChange;
+  /**
+   * S7-S9 of `odd/tasks/sync-failure-diagnosis.md`: the local repair of the child rows an
+   * older build stored without their parent link. Called once per push, before any op is
+   * offered. Absent means "this store cannot repair", and then the withholding guard in
+   * the remote is the only net (S6) — which is why it stays either way.
+   */
+  readonly repair?: ChildRowRepairPort | undefined;
   /** Injected clock: the pass never reads one of its own. */
   readonly now?: () => number;
   readonly batchSize?: number;
+}
+
+/**
+ * The repair as this module needs it: one call, answering with values.
+ *
+ * Declared here, structurally, so the pass still knows no repository, no IndexedDB and no
+ * queue. `src/storage`'s own repair satisfies this without either module importing the
+ * other's shapes.
+ */
+export interface ChildRowRepairPort {
+  repairChildRows(at: number): Promise<ChildRowRepairReport>;
+}
+
+export interface ChildRowRepairReport {
+  /** The rows this pass put back together, by id. */
+  readonly repaired: readonly string[];
+  /** The rows nothing local could repair: kept in the store, out of the queue, named. */
+  readonly unrecoverable: readonly ChildRowDefect[];
+}
+
+export interface ChildRowDefect {
+  readonly table: SyncTable;
+  readonly rowId: string;
+  /** The one sentence the card prints, in this device's vocabulary. */
+  readonly message: string;
 }
 
 /** What a merge decided, before the caller's `apply` runs. */
@@ -145,6 +177,7 @@ export class SyncService {
   private readonly store: SyncStorePort;
   private readonly local: LocalStorePort;
   private readonly apply: ApplyChange;
+  private readonly repair: ChildRowRepairPort | undefined;
   private readonly now: () => number;
   private readonly batchSize: number;
   private running = false;
@@ -154,6 +187,7 @@ export class SyncService {
     this.store = options.store;
     this.local = options.local;
     this.apply = options.apply;
+    this.repair = options.repair;
     this.now = options.now ?? (() => Date.now());
     this.batchSize = Math.max(1, options.batchSize ?? DEFAULT_BATCH_SIZE);
     this.outbox = new Outbox({ store: options.store, now: this.now });
@@ -222,9 +256,40 @@ export class SyncService {
 
   /* --------------------------------------------------------------------- push */
 
+  /**
+   * The local repair, once per push and before anything is offered (S7-S9).
+   *
+   * Never throws and never blocks the caller (rule 5): a repair that cannot run is one
+   * failure value, and the push goes on — the withholding guard keeps whatever the repair
+   * did not fix, so a broken scan costs a red card that names the row, never lost bytes.
+   *
+   * A row the store could not repair arrives here already out of the queue, so it is
+   * reported as this device's news (`queue`), never as the cloud's (`push`), and the rest
+   * of the table still syncs (S8).
+   */
+  private async repairBeforePush(failures: SyncFailure[]): Promise<void> {
+    if (this.repair === undefined) return;
+
+    let report: ChildRowRepairReport;
+    try {
+      report = await this.repair.repairChildRows(this.now());
+    } catch (error) {
+      failures.push({ stage: 'store', table: 'session_exercises', message: errorMessage(error) });
+      return;
+    }
+
+    for (const defect of report.unrecoverable) {
+      failures.push({ stage: 'queue', table: defect.table, message: defect.message });
+    }
+  }
+
   private async push(failures: SyncFailure[]): Promise<number> {
     let pushed = 0;
     const handled = new Set<string>();
+
+    // S7: the rows a legacy build left without their links are put back together before
+    // the queue is read, so the very first op offered is the repaired one.
+    await this.repairBeforePush(failures);
 
     for (;;) {
       const listed = await this.outbox.pushable();

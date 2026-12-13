@@ -67,7 +67,7 @@ import { applyToStorage, localStoreOf } from './apply';
 import { cloudConfig } from './config';
 import { browserMarkers, migrateHistory, type MigrationReport } from './migrate';
 import type { IdbDatabase } from './outbox';
-import type { SyncService } from './sync';
+import type { ChildRowRepairPort, SyncService } from './sync';
 import {
   conflictKey,
   type SyncConflict,
@@ -694,15 +694,30 @@ async function loadCloud(storage: SyncStoragePort, now: () => number): Promise<C
   const configured = client.cloudClient();
   if (configured === null) return { engine: null, auth: auth.cloudAuth };
 
+  const repair = childRowRepairOf(storage);
   const sync = service.createSyncService({
     remote: remote.supabaseRemote(configured),
     store: await storeOf(storage),
     local: localStoreOf(storage),
     apply: applyToStorage(storage),
+    ...(repair === undefined ? {} : { repair }),
     now,
   });
 
   return { engine: engineOf(sync), auth: auth.cloudAuth };
+}
+
+/**
+ * The store's repair of the legacy child rows, bound, or `undefined` when this store does
+ * not offer one (S7-S9 of `odd/tasks/sync-failure-diagnosis.md`).
+ *
+ * Bound on purpose: the method opens a transaction over the store it belongs to, so the
+ * pass gets one call, not the store's insides. A store without it is a supported answer —
+ * the push then withholds such a row instead of sending it into a not-null violation.
+ */
+function childRowRepairOf(storage: SyncStoragePort): ChildRowRepairPort | undefined {
+  const repair = storage.repairChildRows?.bind(storage);
+  return repair === undefined ? undefined : { repairChildRows: repair };
 }
 
 /** `online`/`offline` from the platform, as one subscription. Absent outside a browser. */

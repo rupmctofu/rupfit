@@ -49,3 +49,64 @@ the code's columns are a subset of the migration's columns; every table declares
 `user_id` from the session. The remaining cause is server-side content (a constraint, a
 foreign-key order, or a live schema that drifted from the migrations) and cannot be named
 without the message the engine discards.
+
+**L3 (owner, 2026-12-13) — the card shows the server's message, and it names the row:**
+`push session_exercises: session_exercises: null value in column "session_id" of relation
+"session_exercises" violates not-null constraint`.
+
+**L4 (parent, from L3):** `encodeRow` (`src/cloud/remote.ts`) omits a field whose value is
+`undefined`, so Postgres reports the absent column as a `null` violation. `COLUMNS`,
+`PARENT_FIELDS` and `SYNCED_FIELDS` (`src/cloud/apply.ts:96-108`) all name
+`session_exercises.sessionId`, and the stored row shape has it
+(`src/storage/records.ts:245`), the repository writes it (`src/storage/repositories/
+sessions.ts:107`), and `maintenance.ts:31` already assumes it. So either a write path stores
+the row without it, or stores `null`, or rows written by an older build predate the field.
+Guessing is not allowed: reproduce it through the real store and the real push path.
+
+## T2 — the child rows reach the cloud with their parent
+
+**S5.** Pushing the session aggregate (a `sessions` row, its `session_exercises`, its `sets`)
+sends `session_id` as a non-null string on every child row — the parent's local id, and
+`session_id` on a `sets` row equals its `exercise_session_id`'s parent. `session_date` is
+present on `session_exercises`.
+
+**S6.** A child row stored without that link is treated as a defect in this device, not as
+something to send: the push must not send a row that the schema will reject. Whatever the
+repair is, it is local, explicit and tested.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T2 | S5, S6 | reproduce with the real store (`fake-indexeddb`) through `writeStamped` → outbox → `encodeRow`, then fix the cause | — |
+
+**L5 (worker, T2):** hypothesis (b) proven, (a) refuted: fresh writes always carry the links
+(`src/storage/mappers.ts:240-304`); legacy rows do not, and `migrateHistory`
+(`src/cloud/migrate.ts:257-296`) stamps and queues whatever the store holds without a shape
+check. T2 now withholds such a row instead of sending it into the not-null violation.
+
+**L6 (parent, decision):** withholding alone leaves the owner where he started — the card
+stays in error and the count keeps the legacy row visible — so the rows must be **repaired**
+on this device. The parent is the data: a set carries `sessionId` and `exerciseSessionId`
+(`src/storage/records.ts:245,285`), which is exactly the pointer a legacy child row lost, and
+the parent session carries `scheduledDate`, which is what `session_date` mirrors.
+
+## T3 — the legacy child rows get their parent back
+
+**S7.** On the owner's device, a stored `exerciseSessions` row that lacks `sessionId` (or
+`session_date`) is repaired from what the store still knows: the `sessionId` of any `sets`
+row whose `exerciseSessionId` is that row's id, and the parent session's `scheduledDate`.
+The repair is local, runs before the row is offered for push, and goes through the normal
+stamped write so the row is queued once with a higher `rev`.
+
+**S8.** A legacy row with no set and no recoverable parent is not invented and not silently
+dropped: it is withheld from the queue with one explicit sentence naming it, and it never
+counts as a cloud rejection (`reason` is the local one, not `remote`). One row, one
+sentence; the rest of the table syncs.
+
+**S9.** A repaired row is never repaired twice: the second pass finds it whole and leaves it
+alone (same `rev`, no new op).
+
+**S10.** The repair changes nothing about a healthy store: no write, no op, no extra pass.
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T3 | S7-S10 | a local repair over the real store, called before the push offers the table, with `fake-indexeddb` tests | — |

@@ -16,6 +16,13 @@
  *    the request asks the server to fill what the row leaves out from the defaults.
  * 3. **A failure is a value.** `pushRows` answers `{ acknowledged, error }`; it never
  *    throws into a caller that is finishing a workout (S1).
+ * 4. **A row this device cannot express is withheld, not sent.** A child row that has
+ *    lost its parent link (or the date it denormalises from it) cannot satisfy a
+ *    `not null` column, and `encodeRow` omitting an `undefined` field would send the
+ *    hole the server answers with `null value in column ... violates not-null
+ *    constraint` — the owner's very first sync failure. Such a row is kept out of the
+ *    payload and named in `error` instead; the op stays queued with a failure that
+ *    points at the device (`odd/tasks/sync-failure-diagnosis.md` T2, S6).
  *
  * It takes the client as a constructor argument and never imports the singleton
  * (`./client`) — a test hands it a stub, and the app hands it the one configured client.
@@ -243,6 +250,12 @@ export class SupabaseSyncRemote implements SyncRemote {
    * lands before its child). An op is acknowledged only once its table committed: a
    * failure halfway leaves the earlier tables acknowledged and the rest queued, which is
    * exactly what a retry needs.
+   *
+   * A row this device cannot express is withheld instead of sent: it is kept out of the
+   * payload, kept out of `acknowledged`, and named in the returned `error`, so the op
+   * stays queued with a failure that says what is wrong locally. The healthy rows of the
+   * same batch are still sent and acknowledged — one broken child does not hold back the
+   * session it belongs to.
    */
   async pushRows(rows: readonly PushRow[]): Promise<PushOutcome> {
     const acknowledged: string[] = [];
@@ -258,18 +271,34 @@ export class SupabaseSyncRemote implements SyncRemote {
       return { acknowledged, error: errorMessage(error) };
     }
 
+    /** `${table}:${rowId}` → why that row was not sent, oldest cause first. */
+    const withheld = new Map<string, string>();
+    let refusal: string | null = null;
+
     for (const [table, batch] of groupByTable(rows)) {
-      const payload = batch.map((row) => encodeRow(table, row, userId));
+      const payload: Record<string, unknown>[] = [];
+      const sent: PushRow[] = [];
+      for (const row of batch) {
+        const reason = withheldReason(table, row, withheld);
+        if (reason !== null) {
+          withheld.set(`${table}:${row.rowId}`, reason);
+          refusal ??= reason;
+          continue;
+        }
+        payload.push(encodeRow(table, row, userId));
+        sent.push(row);
+      }
+      if (payload.length === 0) continue;
       try {
         const { error } = await this.wire.from(table).upsert(payload, UPSERT_OPTIONS);
         if (error !== null) return { acknowledged, error: `${table}: ${error.message}` };
       } catch (error) {
         return { acknowledged, error: `${table}: ${errorMessage(error)}` };
       }
-      for (const row of batch) acknowledged.push(row.id);
+      for (const row of sent) acknowledged.push(row.id);
     }
 
-    return { acknowledged, error: null };
+    return { acknowledged, error: refusal };
   }
 
   /**
@@ -340,13 +369,81 @@ function localIdOf(remote: string): string | null {
  * `session_exercises.session_id` → `sessions`, `sets.session_id` and
  * `sets.exercise_session_id` → their two parents. They travel with the owner prefix, the
  * same one the parent's `id` carries.
+ *
+ * The value is the table each one points at, which is what lets a push withhold a row
+ * whose parent it has just withheld: sending it anyway would trade a `not null`
+ * violation for a foreign-key one.
  */
-const PARENT_FIELDS: ReadonlySet<string> = new Set([
-  'plan_items.planDayId',
-  'session_exercises.sessionId',
-  'sets.sessionId',
-  'sets.exerciseSessionId',
-]);
+const PARENT_OF: Readonly<Record<string, SyncTable>> = {
+  'plan_items.planDayId': 'plan_days',
+  'session_exercises.sessionId': 'sessions',
+  'sets.sessionId': 'sessions',
+  'sets.exerciseSessionId': 'session_exercises',
+};
+
+const PARENT_FIELDS: ReadonlySet<string> = new Set(Object.keys(PARENT_OF));
+
+/**
+ * A value a row cannot reach the schema without, other than a link: `session_date` is
+ * `bigint not null` with no default, denormalised from the parent, so a child row that
+ * lost its link lost this too.
+ */
+const REQUIRED_VALUES: Partial<Record<SyncTable, readonly string[]>> = {
+  session_exercises: ['sessionDate'],
+};
+
+/** Absent, `null` and `''` are all "this column has no value" on the wire. */
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
+}
+
+/**
+ * Why this row cannot be sent, or `null` when it can.
+ *
+ * `encodeRow` omits a field whose value is `undefined`, and the columns a child row
+ * hangs from are `not null` with no default: the row arrives with a hole in it and
+ * Postgres answers `null value in column "session_id" of relation "session_exercises"
+ * violates not-null constraint` — which is exactly what the owner's device reported
+ * (`odd/tasks/sync-failure-diagnosis.md` L3) on every pass.
+ *
+ * A child row stored without its link is a defect in this device, not something to send.
+ * Nothing here can repair it — the row holds no pointer at all to its parent — so the
+ * row is withheld instead: its op stays queued with a failure recorded, the card says
+ * which row and which link, and no bytes are lost. `withheld` carries the sentence of
+ * every row already withheld in this batch, so a set whose exercise session was just
+ * withheld is withheld with its parent's cause rather than sent into a foreign-key
+ * rejection.
+ *
+ * The bound worth stating: dependency order puts a parent in the same batch before its
+ * child, but a parent withheld in an *earlier* batch is not visible here. The child is
+ * then sent and the database answers its own foreign-key message, which the card shows
+ * as the rejection it is — wrong, but never silent.
+ */
+function withheldReason(
+  table: SyncTable,
+  row: PushRow,
+  withheld: ReadonlyMap<string, string>,
+): string | null {
+  for (const [key, parent] of Object.entries(PARENT_OF)) {
+    if (!key.startsWith(`${table}.`)) continue;
+    const field = key.slice(table.length + 1);
+    const value = row.values[field];
+    if (isBlank(value)) return ownDefect(row.rowId, field);
+    const cause = withheld.get(`${parent}:${String(value)}`);
+    if (cause !== undefined) return cause;
+  }
+
+  for (const field of REQUIRED_VALUES[table] ?? []) {
+    if (isBlank(row.values[field])) return ownDefect(row.rowId, field);
+  }
+
+  return null;
+}
+
+/** The sentence the card shows for a row this device cannot express. */
+function ownDefect(rowId: string, field: string): string {
+  return `${rowId} has no ${field}, so the cloud would reject it: not sent`;
+}
 
 /** `{ table: rows }` in first-seen order, which is the push order the caller chose. */
 function groupByTable(rows: readonly PushRow[]): readonly [SyncTable, PushRow[]][] {
