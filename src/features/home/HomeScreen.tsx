@@ -36,7 +36,6 @@ import {
   Banner,
   Card,
   Chip,
-  DataStrip,
   ErrorBanner,
   Icon,
   Numeral,
@@ -62,6 +61,7 @@ import {
 } from './agenda';
 import { DemoHome } from './DemoHome';
 import { useFootballCapture } from './football';
+import { formatExerciseCount } from './format';
 import { demoFlagOf, useLocationKey } from './useHash';
 import { ExerciseIllustration } from '../session/ExerciseIllustration';
 import {
@@ -432,6 +432,11 @@ function HomeToday({
         <div className="home-today__copy">
           <p className="ds-section-label home-today__eyebrow">{hero.eyebrow}</p>
           <h2 className="ds-card-title ds-card-title--large home-today__title">{hero.title}</h2>
+          {hero.exercises === null || hero.sets === null ? null : (
+            <p className="ds-meta">
+              {`${formatExerciseCount(hero.exercises)} · ${hero.sets} ${hero.sets === 1 ? 'serie' : 'series'}`}
+            </p>
+          )}
           {hero.chips.length === 0 ? null : (
             <p className="home-today__chips">
               {hero.chips.map((chip) => (
@@ -455,17 +460,6 @@ function HomeToday({
         </span>
       </div>
 
-      {hero.exercises === null || hero.sets === null ? null : (
-        <DataStrip
-          label="Lo que pide el día"
-          items={[
-            { label: 'Ejercicios', value: String(hero.exercises) },
-            { label: 'Series', value: String(hero.sets) },
-          ]}
-        />
-      )}
-
-      {hero.note === null ? null : <p className="ds-meta home-today__note">{hero.note}</p>}
       {hero.done === null ? null : (
         <p className="ds-meta home-today__note home-today__done">{hero.done}</p>
       )}
@@ -485,6 +479,7 @@ function HomeToday({
           <TextButton onClick={onChoose}>{CHOOSE_TRIGGER_LABEL}</TextButton>
         </div>
       ) : null}
+      {hero.note === null ? null : <p className="ds-meta home-today__note">{hero.note}</p>}
     </Card>
   );
 }
@@ -503,7 +498,7 @@ function HomeWeekProgress({ progress }: { readonly progress: WeekProgress }): Re
     <section className="home-week" aria-labelledby="home-week-label">
       <div className="home-week__head">
         <h2 className="ds-section-label" id="home-week-label">
-          Tu progreso
+          Tu semana
         </h2>
         <p className="home-week__figure">
           <Numeral value={String(progress.done)} size="metric-small" />
@@ -616,6 +611,12 @@ export function HomeBody({
   return (
     <div className="home">
       <header className="home__head" {...background}>
+        <img
+          className="home__hero-photo"
+          src={`${import.meta.env.BASE_URL}art/home-hero.webp`}
+          alt=""
+          fetchPriority="high"
+        />
         <div className="home__head-bar">
           {/* The owner's lockup, at header size: the brand identifies the app before the
               screen says anything else, and the wordmark is part of the asset (S2). */}
@@ -634,8 +635,10 @@ export function HomeBody({
             <SettingsGlyph />
           </button>
         </div>
-        <h1 className="home__greeting">{view.greeting}</h1>
-        <p className="ds-meta">{view.dateLine}</p>
+        <div className="home__intro">
+          <h1 className="home__greeting">{view.greeting}</h1>
+          <p className="ds-meta">{view.dateLine}</p>
+        </div>
       </header>
 
       {/* The bad news goes above the card, not under it: a start that failed and a store

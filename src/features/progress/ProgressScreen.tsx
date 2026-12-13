@@ -352,7 +352,7 @@ function ProgressTab({
   return (
     <div className="progress">
       <header className="progress__top">
-        <h1 className="ds-display-title">Historial</h1>
+        <h1 className="ds-screen-title">Historial</h1>
         <Segmented
           label="Vista del historial"
           options={PANELS}
@@ -391,6 +391,8 @@ function ProgressTab({
               goal={goal}
               now={state.now}
               onOpenWeight={() => navigation.navigate('peso')}
+              onOpenRecords={() => setPanel('prs')}
+              onOpenExercise={navigation.openExercise}
             />
           ) : null}
           {panel === 'sesiones' ? (
@@ -427,6 +429,8 @@ interface EvolutionProps {
   readonly now: number;
   /** `#/progreso/peso`: the series, its mean and the weigh-in entry. */
   readonly onOpenWeight: () => void;
+  readonly onOpenRecords: () => void;
+  readonly onOpenExercise: (exerciseKey: string) => void;
 }
 
 /**
@@ -442,13 +446,44 @@ function Evolution({
   goal,
   now,
   onOpenWeight,
+  onOpenRecords,
+  onOpenExercise,
 }: EvolutionProps): React.ReactElement {
   const volume = useMemo(() => weeklyVolume(sessions, { now }), [sessions, now]);
   const recordedCount = useMemo(() => sessions.filter(isRecordedSession).length, [sessions]);
+  const recentRecords = useMemo(() => {
+    const records = personalRecords(sessions);
+    const first = records[0];
+    if (first === undefined) return [];
+    const second = records.find((record) => record.exerciseKey !== first.exerciseKey);
+    return second === undefined ? [first] : [first, second];
+  }, [sessions]);
 
   return (
     <div className="progress__panel">
       <VolumeCard volume={volume} recordedCount={recordedCount} />
+      {recentRecords.length === 0 ? null : (
+        <section className="progress__group" aria-labelledby="progress-records-title">
+          <div className="progress__group-head">
+            <h2 className="ds-card-title" id="progress-records-title">Tus récords</h2>
+            <TextButton onClick={onOpenRecords}>Ver todos</TextButton>
+          </div>
+          <div className="progress-records-preview">
+            {recentRecords.map((record) => (
+              <button
+                type="button"
+                key={record.exerciseKey}
+                className="ds-action progress-records-preview__item"
+                onClick={() => onOpenExercise(record.exerciseKey)}
+              >
+                <span className="ds-body">{record.exerciseName}</span>
+                <Numeral value={formatWeight(record.weightKg)} unit="kg" size="metric-small" />
+                <span className="ds-caption">{record.targetReps} reps</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <WeightCard series={weight} goal={goal} onOpenWeight={onOpenWeight} />
     </div>
   );

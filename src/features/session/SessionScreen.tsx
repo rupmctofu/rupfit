@@ -1376,22 +1376,30 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
       );
     }
 
-    // The open set is what the owner is doing right now: its one strong action sits in
-    // the pinned bar, where the thumb already is, instead of at the end of a row that
-    // has to hold `Serie n`, the rep stepper, the weight and the button at 390 px. The
-    // row keeps the weight and the reps; the bar registers them — before and after a
-    // confirmed set alike, so nothing has to be dismissed before the next one. It is the
-    // bar's only action: closing the session is the top control's job (S2, S6).
+    // Keep the draft and the weight keypad within reach while the exercise scrolls.
     if (exerciseOnScreen !== null && slot !== null) {
       const draft = draftFor(exerciseOnScreen);
       return (
-        <div className="session__actions">
-          <PrimaryAction onClick={() => confirmSet(exerciseOnScreen)}>
-            Registrar serie
-            <span className="ds-visually-hidden">
-              {` ${String(slot)} de ${String(lastSlot)}, ${String(draft.reps)} repeticiones`}
-            </span>
-          </PrimaryAction>
+        <div className="session__register">
+          <div className="session__register-context">
+            <span>{`Serie ${slot} de ${lastSlot}`}</span>
+            {previous === null ? null : (
+              <span>{`Última sesión: ${formatWeight(previous.weightKg)} kg × ${previous.reps}`}</span>
+            )}
+          </div>
+          <div className="session__actions session__actions--split">
+            <TextButton
+              onClick={() => openKeypad(exerciseOnScreen)}
+              className="session__draft-weight"
+              icon="chevronDown"
+            >
+              <span className="ds-visually-hidden">Cambiar peso, </span>
+              {`${formatWeight(draft.weightKg)} kg`}
+            </TextButton>
+            <PrimaryAction onClick={() => confirmSet(exerciseOnScreen)}>
+              {`Registrar serie · ${draft.reps} reps`}
+            </PrimaryAction>
+          </div>
         </div>
       );
     }

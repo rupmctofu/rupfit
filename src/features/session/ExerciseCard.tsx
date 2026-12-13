@@ -433,7 +433,6 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
   const timedSeconds = prescription.durationSeconds;
   const timed = timedSeconds !== undefined;
   const repsValue = timedSeconds === undefined ? String(targetReps) : formatMinutes(timedSeconds);
-  const repsLabel = timed ? 'Tiempo' : 'Reps';
   const illustration = illustrationKeyOf(detail);
   // No decision, no set: the render `sesion-decision` shows three untouched rows until
   // the owner picks a weight, and the first confirmation is what records the decision.
@@ -490,32 +489,12 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
     </div>
   );
 
-  /**
-   * T6: the prescription as figures. The planned sets and the target reps are read at arm's
-   * length, in the session's rep numeral (44 px, tabular), one line above the load — which
-   * the weight summary below sets at 60 px. `flex-wrap` is the safety valve: a long label or
-   * an enlarged text setting moves the second figure to its own column instead of pushing the
-   * card past the phone's width.
-   */
   const figures = (
-    <div
-      className="session-card__prescription"
-      role="group"
-      aria-label={
-        timed
-          ? `Prescripción: ${String(prescription.sets)} series de ${repsValue}`
-          : `Prescripción: ${String(prescription.sets)} series de ${String(targetReps)} repeticiones`
-      }
-    >
-      <p className="session-card__figure">
-        <span className="session-card__figure-label">Series</span>
-        <span className="session-card__figure-value">{prescription.sets}</span>
-      </p>
-      <p className="session-card__figure">
-        <span className="session-card__figure-label">{repsLabel}</span>
-        <span className="session-card__figure-value">{repsValue}</span>
-      </p>
-    </div>
+    <p className="session-card__figure">
+      <Icon name="chart" size={20} />
+      <span className="session-card__figure-value">{prescription.sets} × {repsValue}</span>
+      <span className="ds-caption">{timed ? 'Series × duración' : 'Series × repeticiones'}</span>
+    </p>
   );
 
   const bars = stripBars(history, todayWeightKg);
@@ -531,21 +510,22 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
           {substitutionNote(props.substitutedFromName)}
         </p>
       )}
-      {figures}
-      {/* The rule closes the figures and opens the load they are performed at: the planned
-          sets and reps first, then the kilos (60 px, with its keys), then the set rows. */}
-      <hr className="ds-hairline" />
-
       {decided ? (
-        <WeightSummary
-          weight={formatWeight(draft.weightKg)}
-          targetLine={targetLine(prescription)}
-          onDecrement={interactive ? () => props.onWeightStep(-1) : undefined}
-          onIncrement={interactive ? () => props.onWeightStep(1) : undefined}
-          onEdit={interactive ? props.onEditWeight : undefined}
-        />
+        <div className="session-card__prescription">
+          <div className="session-card__load">
+            <WeightSummary
+              weight={formatWeight(draft.weightKg)}
+              targetLine={targetLine(prescription)}
+              onDecrement={interactive ? () => props.onWeightStep(-1) : undefined}
+              onIncrement={interactive ? () => props.onWeightStep(1) : undefined}
+              onEdit={interactive ? props.onEditWeight : undefined}
+            />
+          </div>
+          {figures}
+        </div>
       ) : (
         <div className="ds-stack">
+          {figures}
           {firstTime ? null : (
             <div className="session-card__compare">
               <CompareTile

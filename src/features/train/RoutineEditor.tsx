@@ -26,7 +26,7 @@
  * constructed: the write arrives as `onSaveDay`.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Banner,
   Card,
@@ -40,6 +40,7 @@ import {
   TextButton,
 } from '../../design-system';
 import type { Exercise, PlanDay, WorkoutSession } from '../../storage';
+import { formatExerciseCount } from '../home/format';
 import { targetLine } from '../session/format';
 import { createIdFactory, type StartNotice } from '../session/startSession';
 import {
@@ -54,6 +55,7 @@ import {
   moveItemUp,
   planDayOf,
   removeItem,
+  searchExercises,
   setRepRange,
   setSets,
   setTargetRIR,
@@ -118,6 +120,8 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [exerciseQuery, setExerciseQuery] = useState('');
+  const sheetBodyRef = useRef<HTMLDivElement>(null);
 
   const newId = useMemo(() => createIdFactory(), []);
 
@@ -128,6 +132,8 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
   // The sheet can be opened on the whole routine, so the edited day names itself.
   const editTitle = draft === null ? title : formatDayName(draft.name);
   const dirty = editing === null ? false : isDirty(editing.stored, editing.draft);
+  const addable = draft === null ? [] : addableExercises(draft, source.library);
+  const matchingExercises = searchExercises(addable, exerciseQuery);
 
   const apply = useCallback((outcome: EditorOutcome): void => {
     if (!outcome.ok) {
@@ -136,11 +142,13 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
     }
     setGuard(null);
     setSaved(null);
+    setSaveError(null);
     setEditing((current) => (current === null ? current : { stored: current.stored, draft: outcome.day }));
   }, []);
 
   const startEditing = useCallback((day: PlanDay): void => {
     setEditing({ stored: day, draft: editableDayOf(day) });
+    setExerciseQuery('');
     setExpanded(null);
     setGuard(null);
     setSaveError(null);
@@ -160,7 +168,7 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
     if (editing === null) return;
     const checked = validateDraft(editing.draft);
     if (!checked.ok) {
-      setGuard(checked.message);
+      setSaveError(checked.message);
       return;
     }
 
@@ -178,6 +186,7 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
     setEditing(null);
     setExpanded(null);
     setLeaving(false);
+    sheetBodyRef.current?.scrollTo({ top: 0 });
   }, [editing, onSaveDay]);
 
   const requestLeave = useCallback((): void => {
@@ -190,6 +199,7 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
       return;
     }
     setLeaving(true);
+    sheetBodyRef.current?.scrollTo({ top: 0 });
   }, [dirty, discard, editing, onClose]);
 
   return (
@@ -204,13 +214,14 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
         <button
           type="button"
           className="ds-action train-sheet__close"
+          disabled={saving}
           onClick={editing === null ? onClose : requestLeave}
         >
           {editing === null ? 'Cerrar' : 'Volver'}
         </button>
       </header>
 
-      <div className="train-sheet__body">
+      <div className="train-sheet__body" ref={sheetBodyRef} inert={saving}>
         <Banner tone="info" title={editing === null ? 'Editar la rutina' : 'Antes de guardar'} text={PLAN_EDIT_NOTE} />
 
         {saved === null ? null : <Banner tone="success" title={saved} />}
@@ -248,7 +259,7 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
                   <TextButton align="start" disabled={saving} onClick={() => void save()}>
                     Guardar y volver
                   </TextButton>
-                  <TextButton align="start" onClick={discard}>
+                  <TextButton align="start" disabled={saving} onClick={discard}>
                     Descartar los cambios
                   </TextButton>
                 </div>
@@ -256,9 +267,6 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
             ) : null}
 
             {guard === null ? null : <Banner tone="warning" title="No se puede hacer eso" text={guard} />}
-            {saveError === null ? null : (
-              <ErrorBanner message={saveError} onRetry={() => void save()} />
-            )}
 
             <Card label={`Editar el día ${editTitle}`}>
               <div className="ds-row">
@@ -341,45 +349,59 @@ export function RoutineSheet(props: RoutineSheetProps): React.ReactElement {
                     importada; desde aquí se eligen, no se crean.
                   </p>
                 </Card>
-              ) : addableExercises(draft, source.library).length === 0 ? (
+              ) : addable.length === 0 ? (
                 <Card>
                   <p className="ds-body ds-body--muted">
                     Este día ya tiene todos los ejercicios activos de la biblioteca.
                   </p>
                 </Card>
               ) : (
-                <Card padding="list" label="Ejercicios de la biblioteca">
-                  {addableExercises(draft, source.library).map((exercise) => (
-                    <DataRow
-                      key={exercise.id}
-                      title={exercise.name}
-                      subtitle={targetLine(defaultPrescription(exercise))}
-                      onSelect={() => apply(addExercise(draft, exercise, newId))}
-                      selectLabel={`Añadir ${exercise.name} a ${editTitle}`}
+                <>
+                  <label className="train-edit__search">
+                    <span className="ds-caption">Buscar por nombre</span>
+                    <input
+                      type="search"
+                      value={exerciseQuery}
+                      placeholder="Ej. remo con mancuerna"
+                      onChange={(event) => setExerciseQuery(event.target.value)}
                     />
-                  ))}
-                </Card>
+                  </label>
+                  <p className="ds-meta" role="status">
+                    {matchingExercises.length === 0
+                      ? 'No hay ejercicios que coincidan con la búsqueda.'
+                      : formatExerciseCount(matchingExercises.length)}
+                  </p>
+                  {matchingExercises.length === 0 ? null : (
+                    <Card padding="list" label="Ejercicios de la biblioteca">
+                      {matchingExercises.map((exercise) => (
+                        <DataRow
+                          key={exercise.id}
+                          title={exercise.name}
+                          subtitle={targetLine(defaultPrescription(exercise))}
+                          onSelect={() => apply(addExercise(draft, exercise, newId))}
+                          selectLabel={`Añadir ${exercise.name} a ${editTitle}`}
+                        />
+                      ))}
+                    </Card>
+                  )}
+                </>
               )}
             </section>
-
-            <div className="train-edit__footer">
-              <PrimaryAction
-                disabled={!dirty || saving}
-                onClick={() => void save()}
-                className="train-edit__save"
-              >
-                {saving ? 'Guardando…' : 'Guardar la rutina'}
-              </PrimaryAction>
-              <TextButton align="start" disabled={saving} onClick={discard}>
-                Descartar los cambios
-              </TextButton>
-              <p className="ds-caption">
-                {dirty ? 'Hay cambios sin guardar.' : 'No hay cambios que guardar.'}
-              </p>
-            </div>
           </>
         )}
       </div>
+      {editing === null ? null : (
+        <div className="train-edit__save-bar">
+          {saveError === null ? null : <ErrorBanner message={saveError} />}
+          <PrimaryAction
+            disabled={!dirty || saving}
+            onClick={() => void save()}
+            className="train-edit__save"
+          >
+            {saving ? 'Guardando…' : 'Guardar la rutina'}
+          </PrimaryAction>
+        </div>
+      )}
     </div>
   );
 }

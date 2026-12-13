@@ -46,11 +46,37 @@
 }
 
 .home__head {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
   padding-top: var(--space-2);
+  min-height: 196px;
+}
+
+.home__hero-photo {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: min(100%, 560px);
+  height: 100%;
+  object-fit: cover;
+  object-position: right 36%;
+  mask-image: radial-gradient(ellipse 75% 100% at 76% 32%, #000 25%, transparent 76%);
+}
+
+:root[data-theme='light'] .home__hero-photo {
+  opacity: 0.26;
+}
+
+.home__intro {
+  display: grid;
+  gap: var(--space-1);
+  width: min(58%, 270px);
+  margin-block: auto;
+  padding-block: var(--space-2) var(--space-4);
 }
 
 /* The top row: the lockup, and the one control that leaves the screen (Perfil). The row
@@ -75,10 +101,9 @@
   flex: none;
   width: var(--target-min);
   height: var(--target-min);
-  border: var(--layout-hairline) solid var(--color-hairline);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  color: var(--color-muted);
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
 }
 
 .home__gear {
@@ -95,10 +120,10 @@
 .home__greeting {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: var(--text-title);
-  line-height: var(--leading-title);
-  letter-spacing: var(--tracking-title);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-screen);
+  line-height: 1.06;
+  letter-spacing: var(--tracking-screen);
+  font-weight: var(--weight-extrabold);
   color: var(--color-text);
   overflow-wrap: anywhere;
 }
@@ -111,7 +136,21 @@
 .home-today {
   gap: var(--space-3);
   padding: var(--space-4);
-  background: var(--color-surface-raised);
+  background: linear-gradient(140deg, var(--color-surface-raised), var(--color-surface));
+}
+
+.home__head + .home__today-wrap {
+  margin-top: calc(-1 * var(--space-5));
+}
+
+.home-today__eyebrow::before {
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-inline-end: 0.5em;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
 }
 
 .home-today__top {
@@ -133,7 +172,7 @@
 .home-today__eyebrow {
   /* The eyebrow is a label, not a control: it keeps the tracking of the role and drops the
      uppercase it already writes in the string. */
-  color: var(--color-muted);
+  color: var(--color-accent-text);
 }
 
 .home-today__title {

@@ -176,7 +176,8 @@ interface WireError {
 }
 
 interface SelectChain extends PromiseLike<{ readonly data: unknown[] | null; readonly error: WireError | null }> {
-  gt(column: string, value: string): SelectChain;
+  gte(column: string, value: string): SelectChain;
+  or(filters: string): SelectChain;
   order(column: string, options: { readonly ascending: boolean }): SelectChain;
   limit(rows: number): SelectChain;
 }
@@ -218,9 +219,8 @@ interface WireClient {
 
 export interface SupabaseSyncRemoteOptions {
   /**
-   * How many rows one pull asks for. PostgREST caps a response (1000 by default), so a
-   * device that was offline for a long time needs several passes rather than one silent
-   * truncation: the watermark only moves to the highest row actually applied.
+   * How many rows each request asks for. A pull follows the cursor through all pages
+   * before the service advances the watermark.
    */
   readonly pullLimit?: number;
 }
@@ -273,7 +273,8 @@ export class SupabaseSyncRemote implements SyncRemote {
   }
 
   /**
-   * Rows changed after `since`, oldest first, in the server's own clock order.
+   * Read the boundary millisecond again because the stored watermark is less precise
+   * than PostgreSQL timestamps. Within this pull, keep the exact timestamp and id.
    *
    * A transport failure here is thrown rather than returned: `PullOutcome` has no `error`
    * field, and answering "no changes" would tell the sync service that a table is up to
@@ -281,19 +282,35 @@ export class SupabaseSyncRemote implements SyncRemote {
    * leaves the watermark where it was, which is the honest outcome (see the report).
    */
   async pullSince(table: SyncTable, since: number): Promise<PullOutcome> {
-    const { data, error } = await this.wire
-      .from(table)
-      .select('*')
-      .gt('updated_at', new Date(since).toISOString())
-      .order('updated_at', { ascending: true })
-      .limit(this.pullLimit);
-
-    if (error !== null) throw new Error(`${table}: ${error.message}`);
-
     const rows: RemoteRow[] = [];
-    for (const raw of data ?? []) {
-      const row = decodeRow(table, raw);
-      if (row !== null) rows.push(row);
+    const boundary = new Date(since).toISOString();
+    let after: { id: string; updatedAt: string } | null = null;
+    for (;;) {
+      let query = this.wire.from(table).select('*').gte('updated_at', boundary);
+      if (after !== null) {
+        const id = after.id.replace(/["\\]/g, '\\$&');
+        query = query.or(
+          `updated_at.gt.${after.updatedAt},and(updated_at.eq.${after.updatedAt},id.gt."${id}")`,
+        );
+      }
+      const { data, error } = await query
+        .order('updated_at', { ascending: true })
+        .order('id', { ascending: true })
+        .limit(this.pullLimit);
+      if (error !== null) throw new Error(`${table}: ${error.message}`);
+      if (data === null || data.length === 0) break;
+
+      for (const raw of data) {
+        const row = decodeRow(table, raw);
+        const sql = raw as Record<string, unknown> | null;
+        const id = sql?.['id'];
+        const updatedAt = sql?.['updated_at'];
+        if (row === null || typeof id !== 'string' || typeof updatedAt !== 'string' || instantOf(updatedAt) === null) {
+          throw new Error(`${table}: invalid row in sync page`);
+        }
+        rows.push(row);
+        after = { id, updatedAt };
+      }
     }
     const last = rows[rows.length - 1];
     return last === undefined ? { rows } : { rows, cursor: last.updatedAt };

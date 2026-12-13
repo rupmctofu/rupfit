@@ -325,6 +325,58 @@
 }
 
 /* `Guardar la rutina` fills the width of the sheet, like the primary action of a screen. */
+.train__switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.train__tab {
+  min-height: var(--target-min);
+  padding: var(--space-1) var(--space-2);
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font: inherit;
+}
+
+.train__tab[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.train-edit__search {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.train-edit__search input {
+  width: 100%;
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-3);
+  border: var(--layout-hairline) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.train-edit__search input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.train-edit__save-bar {
+  display: grid;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-2) var(--layout-screen-padding)
+    calc(var(--space-2) + var(--safe-bottom));
+  border-top: var(--layout-hairline) solid var(--color-hairline);
+}
+
 .train-edit__save {
   width: 100%;
 }
@@ -347,5 +399,9 @@
     width: 100%;
     max-width: 600px;
     margin-inline: auto;
+  }
+
+  .train-edit__save-bar {
+    padding-inline: max(var(--layout-screen-padding), calc((100% - 600px) / 2 + var(--layout-screen-padding)));
   }
 }

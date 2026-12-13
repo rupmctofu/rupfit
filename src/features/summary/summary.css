@@ -44,9 +44,12 @@
 .summary__head {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-2);
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-5) var(--space-2);
   min-width: 0;
+  text-align: center;
+  text-wrap: balance;
 }
 
 /*
@@ -56,12 +59,72 @@
  */
 
 .summary__bar {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
   flex: none;
   /* Closed by the same hairline as every other surface instead of by a shadow, and opaque
      so the read-out that scrolls under it never shows through. */
   background: var(--color-bg);
   border-top: var(--layout-hairline) solid var(--color-hairline);
   padding: var(--space-2) var(--layout-screen-padding) var(--safe-bottom-padding);
+}
+
+.summary__bar > .ds-primary,
+.summary__done {
+  width: 100%;
+}
+
+.summary__done {
+  border: var(--layout-hairline) solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.summary__status {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  aspect-ratio: 1;
+  margin-bottom: var(--space-1);
+  border-radius: 50%;
+  background: var(--color-surface-raised);
+}
+
+.summary__status--completed {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.summary__metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.summary__metric {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.summary__metric dd {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.summary__metric svg {
+  color: var(--color-accent-text);
 }
 
 /* The demo strip of `#/resumen/demo`: the sheet owns the gutter now, so the strip gets
@@ -84,30 +147,6 @@
  * surface the eye lands on. It is a card of its own and not a hero band: the records below
  * need to stay in the same first viewport.
  */
-.summary__hero {
-  background: var(--color-surface-raised);
-}
-
-/* The day on the left, the records of the day on the right. The chip never shrinks (its
-   word is the message) and the day wraps instead, which is what keeps a long plan name from
-   pushing a 390 px sheet sideways. */
-.summary__hero-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.summary__hero-head > .ds-section-label {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.summary__hero-head > .ds-chip {
-  flex: none;
-}
-
 /* ------------------------------------------------------------ the groups of the read-out */
 
 .summary__group {
@@ -266,8 +305,8 @@
     margin-inline: auto;
   }
 
-  .summary__bar > .ds-primary {
-    width: 100%;
+  .summary__bar > .ds-primary,
+  .summary__done {
     max-width: 560px;
     margin-inline: auto;
   }

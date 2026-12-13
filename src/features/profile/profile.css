@@ -88,20 +88,26 @@
  * never recoloured (S2, S3).
  */
 .profile__identity-card {
-  background: var(--color-surface-raised);
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
 }
 
 .profile__identity {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
   min-width: 0;
 }
 
 .profile__monogram {
+  display: grid;
+  place-items: center;
   flex: none;
-  width: var(--control-height-compact);
-  height: var(--control-height-compact);
+  width: 64px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--color-surface-raised);
   overflow: hidden;
 }
 

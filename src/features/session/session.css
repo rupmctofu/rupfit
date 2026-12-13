@@ -239,35 +239,48 @@
  * phone, and `min-width: 0` on the cells is what lets it wrap at all.
  */
 .session-card__prescription {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-8);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+  gap: var(--space-2);
   min-width: 0;
+}
+
+.session-card__load,
+.session-card__figure {
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-2);
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-raised);
 }
 
 .session-card__figure {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  min-width: 0;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--space-1);
 }
 
-.session-card__figure-label {
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  line-height: var(--leading-micro);
-  letter-spacing: var(--tracking-micro);
-  font-weight: var(--weight-medium);
-  text-transform: uppercase;
-  color: var(--color-muted);
+.session-card__figure > svg {
+  color: var(--color-accent-text);
 }
 
+.session-card__load .ds-row {
+  flex-wrap: wrap;
+}
+
+.session-card__load .ds-weight-summary__keys {
+  gap: var(--space-1);
+}
+
+.session-card__load .ds-weight-summary__weight,
 .session-card__figure-value {
   font-family: var(--font-numeric);
-  font-size: var(--text-numeral-reps);
-  line-height: var(--leading-numeral-reps);
-  letter-spacing: var(--tracking-numeral-reps);
+  font-size: var(--text-title);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum' 1;
@@ -396,8 +409,8 @@
 .session-hero {
   flex: none;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
   gap: var(--space-3);
   padding: 0 var(--layout-screen-padding);
   min-width: 0;
@@ -414,8 +427,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 72px;
-  height: 72px;
+  width: clamp(84px, 13dvh, 118px);
+  aspect-ratio: 1;
   flex: none;
   overflow: hidden;
 }
@@ -445,8 +458,8 @@
    as a line instead of a whisper; 64 px turned it into a 1.3 px hairline nobody could see. */
 .session-hero__dial {
   flex: none;
-  width: 116px;
-  height: 116px;
+  width: clamp(128px, 20dvh, 184px);
+  aspect-ratio: 1;
 }
 
 .session-hero__copy {
@@ -454,6 +467,7 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+  width: 100%;
 }
 
 /* The loudest text of the screen after the numerals: the title-large role (26 px), bold.
@@ -622,6 +636,20 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.session__register-context {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.session__draft-weight {
+  white-space: nowrap;
 }
 
 .session__actions > * {

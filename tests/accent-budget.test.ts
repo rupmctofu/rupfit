@@ -52,6 +52,22 @@ const ALLOWED: AllowList = {
     'background: var(--color-accent-muted);',
     'color: var(--color-accent-text);',
   ],
+  'features/summary/summary.css': [
+    // Completion badge and metric icons.
+    'background: var(--color-accent);',
+    'color: var(--color-accent-ink);',
+    'color: var(--color-accent-text);',
+  ],
+  'features/progress/progress.css': [
+    // The selected history panel.
+    'background: var(--color-accent);',
+    'color: var(--color-accent-ink);',
+  ],
+  'features/train/train.css': [
+    // The selected exercise panel.
+    'background: var(--color-accent);',
+    'color: var(--color-accent-ink);',
+  ],
   'features/session/session.css': [
     // Data point: the live session's bar in the six-session strip, the one that matters.
     'background: var(--color-accent);',

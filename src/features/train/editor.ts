@@ -302,6 +302,19 @@ export function addableExercises(day: EditableDay, library: readonly Exercise[])
     .toSorted((left, right) => left.name.localeCompare(right.name, 'es'));
 }
 
+function exerciseSearchText(value: string): string {
+  return value.toLocaleLowerCase('es').normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+export function searchExercises(library: readonly Exercise[], query: string): readonly Exercise[] {
+  const words = exerciseSearchText(query).trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return library;
+  return library.filter((exercise) => {
+    const name = exerciseSearchText(exercise.name);
+    return words.every((word) => name.includes(word));
+  });
+}
+
 export function setSets(day: EditableDay, itemId: string, sets: number): EditorOutcome {
   const index = indexOfItem(day, itemId);
   if (index === -1) return missing();

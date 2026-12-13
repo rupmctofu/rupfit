@@ -968,14 +968,13 @@ const MATCH_ACTIVITY = {
 };
 
 describe('Inicio is the week and very little else (T9, S12)', () => {
-  it('leaves the big today card, the count and the hint behind', () => {
+  it('shows today’s workout above the agenda without the old count or drag hint', () => {
     const markup = render({ plan: WEEK_PLAN, week: LEAGUE_WEEK });
 
-    expect(markup).not.toContain('home__hero');
+    expect(markup).toContain('aria-label="Tu entreno de hoy"');
     expect(markup).not.toContain('home-agenda__count');
     expect(markup).not.toContain('entrenos hechos');
     expect(markup).not.toContain('Arrastra un renglón');
-    // The day is still named, by the row that is now the only thing holding it.
     expect(rowOf(markup, 1)).toContain('Movilidad y core');
     expect(rowOf(markup, 1)).toContain('Hoy');
   });
@@ -1110,8 +1109,7 @@ describe('the redesign composition (T5)', () => {
     expect(markup).toContain('HOY · MARTES');
     expect(markup).toContain('Movilidad y core');
     // The plan day's own prescription: 1 exercise of 3 sets in this fixture.
-    expect(markup).toContain('Ejercicios');
-    expect(markup).toContain('Series');
+    expect(markup).toContain('1 ejercicio · 3 series');
     // The picture is decorative and the card already names the day: this fixture's exercise
     // is not in the seeded library, so the plate holds the owner's mark, never a drawing
     // of a different movement.
@@ -1157,7 +1155,7 @@ describe('the redesign composition (T5)', () => {
     });
     const markup = render({ plan: WEEK_PLAN, week: LEAGUE_WEEK, recent: [closed] });
 
-    expect(markup).toContain('Tu progreso');
+    expect(markup).toContain('Tu semana');
     // `doneCount` over the plan days the week holds: one of four, never a second count.
     expect(markup).toContain('de 4 entrenos');
     expect(markup).toContain('width:25%');
@@ -1172,7 +1170,7 @@ describe('the redesign composition (T5)', () => {
     const markup = render({ plan: [], recent: [], profile: undefined });
 
     // No plan, no progress block: there is no week to count, and no `0 de 0` on screen.
-    expect(markup).not.toContain('Tu progreso');
+    expect(markup).not.toContain('Tu semana');
     expect(markup).not.toContain('entrenos');
     // The card is the empty state, and it says what is missing in the same words as before.
     expect(markup).toContain('home-today');

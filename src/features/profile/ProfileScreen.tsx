@@ -196,7 +196,7 @@ export function ProfileScreen(): React.ReactElement {
 
   return (
     <div className="profile">
-      <h1 className="ds-display-title">Perfil</h1>
+      <h1 className="ds-screen-title">Perfil</h1>
 
       {/* §7.8: the evicted state is the only platform state that is not dismissible. */}
       {state === 'evicted' && data.marker !== null ? (
@@ -240,17 +240,14 @@ export function ProfileScreen(): React.ReactElement {
 
       {ready ? (
         <>
-          <ProfileGroup id="perfil-cuenta" title="Cuenta">
-            <ProfileSection
-              profile={data.profile}
-              saveFailed={saveFailed}
-              onWrite={writeProfile}
-              onRetry={() => writeProfile(lastPatch.current)}
-            />
+          <ProfileSection
+            profile={data.profile}
+            saveFailed={saveFailed}
+            onWrite={writeProfile}
+            onRetry={() => writeProfile(lastPatch.current)}
+          />
 
-            {/* Above the settings: the account is the one fact that explains where the
-                training goes, and the sync state has to be visible without scrolling.
-                The group says `Cuenta`, so the card does not say it twice (T9). */}
+          <ProfileGroup id="perfil-cuenta" title="Cuenta y sincronización">
             <Suspense fallback={null}>
               <AccountGroup sync={accountSync} showLabel={false} />
             </Suspense>

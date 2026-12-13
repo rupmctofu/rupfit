@@ -38,6 +38,7 @@ import {
   Banner,
   Card,
   Chip,
+  DataRow,
   EmptyState,
   ErrorBanner,
   Icon,
@@ -49,11 +50,13 @@ import type { PlanDay, StoragePort } from '../../storage';
 import { useAppServices } from '../../app/providers';
 import type { Clock } from '../session/controller';
 import { useStartSession, type StartNotice } from '../session/startSession';
+import { EQUIPMENT_ICON, EQUIPMENT_LABEL, MUSCLE_LABEL } from '../session/ExerciseCard';
 import { summaryHash } from '../summary/route';
 import { DemoTrain } from './DemoTrain';
 import { formatExerciseCount } from '../home/format';
 import { demoFlagOf, useLocationKey } from '../home/useHash';
 import { RoutineSheet, type EditorSource, type SaveDayResult } from './RoutineEditor';
+import { searchExercises } from './editor';
 import { trainViewOf, type TrainInput, type TrainView } from './selectors';
 import './train.css';
 
@@ -110,6 +113,15 @@ export function TrainBody(props: TrainBodyProps): React.ReactElement {
     starting,
     startNotice,
   } = props;
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const library = showLibrary
+    ? searchExercises(
+        source.library.filter((exercise) => !exercise.isArchived)
+          .toSorted((left, right) => left.name.localeCompare(right.name, 'es')),
+        libraryQuery,
+      )
+    : [];
 
   // Today's session is opened through the template day it belongs to: `planStart` opens
   // the session already scheduled for today instead of writing a second one. A session
@@ -128,150 +140,184 @@ export function TrainBody(props: TrainBodyProps): React.ReactElement {
           Ejercicios is the tab the owner opens to decide what he trains, so it names
           itself once and lets the cards below carry the weight. */}
       <header className="train__head">
-        <h1 className="ds-display-title">Ejercicios</h1>
-        <p className="ds-meta">{view.weekLabel}</p>
+        <h1 className="ds-screen-title">Ejercicios</h1>
+        <div className="train__switch" role="group" aria-label="Vista de ejercicios">
+          <button type="button" className="ds-action train__tab" aria-pressed={!showLibrary} onClick={() => setShowLibrary(false)}>
+            Rutinas
+          </button>
+          <button type="button" className="ds-action train__tab" aria-pressed={showLibrary} onClick={() => setShowLibrary(true)}>
+            Biblioteca
+          </button>
+        </div>
       </header>
 
-      {view.planEmpty ? (
-        <section className="train__section">
-          <EmptyState action={{ label: 'Ver la rutina', onClick: () => onOpenRoutine(null) }}>
-            Todavía no hay ninguna rutina guardada.
-          </EmptyState>
-        </section>
-      ) : null}
-
-      {/* The real session for today, carried by the session and not by the template: when
-          the two disagree, the session wins and no day is claimed that has not been
-          scheduled. It is the one place the screen spends the violet fill. */}
-      {todaySession === null ? null : (
-        <section className="train__section">
-          <SectionLabel icon={<Icon name="calendar" size={14} />}>Hoy</SectionLabel>
-          {/* The protagonist, as on Inicio: one step above the canvas, the day at the large
-              card title, and its one action inside the card it starts. */}
-          <Card className="train-today">
-            <h2 className="ds-card-title ds-card-title--large train-today__title">
-              {todaySession.title}
-            </h2>
-            {todayDay === null || todayClosed ? null : (
-              <p className="ds-meta">{formatExerciseCount(todayDay.items.length)}</p>
-            )}
-
-            {todayDay === null ? null : todayClosed ? (
-              <TextButton
-                align="start"
-                className="train-today__action"
-                onClick={() => onOpenSession(todaySession.sessionId)}
-              >
-                Ver el resumen
-              </TextButton>
-            ) : (
-              <PrimaryAction
-                icon="play"
-                className="train-today__action"
-                disabled={starting}
-                onClick={() => onStartDay(todayDay.planDayId)}
-              >
-                {starting ? 'Abriendo…' : 'Abrir la sesión de hoy'}
-              </PrimaryAction>
-            )}
-          </Card>
-
-          {/* Why nothing opened. The sheet repeats the same sentence when it is open, so
-              this one only belongs to the screen behind it. */}
-          {routine !== null || startNotice === null ? null : startNotice.tone === 'danger' ? (
-            <ErrorBanner
-              message={startNotice.message}
-              {...(todayDay === null
-                ? {}
-                : { onRetry: () => onStartDay(todayDay.planDayId) })}
-            />
-          ) : (
-            <Banner tone="warning" title={startNotice.message} />
+      {showLibrary ? (
+        <section className="train__section" aria-label="Biblioteca de ejercicios">
+          <label className="train-edit__search">
+            <span className="ds-caption">Buscar por nombre</span>
+            <input type="search" value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)} />
+          </label>
+          <p className="ds-meta" role="status">
+            {library.length === 0 ? 'No se han encontrado ejercicios.' : formatExerciseCount(library.length)}
+          </p>
+          {library.length === 0 ? null : (
+            <Card padding="list">
+              {library.map((exercise) => (
+                <DataRow
+                  key={exercise.id}
+                  icon={EQUIPMENT_ICON[exercise.equipment]}
+                  title={exercise.name}
+                  subtitle={`${MUSCLE_LABEL[exercise.primaryMuscle]} · ${EQUIPMENT_LABEL[exercise.equipment]}`}
+                />
+              ))}
+            </Card>
           )}
         </section>
+      ) : (
+        <>
+          <p className="ds-meta">{view.weekLabel}</p>
+          {view.planEmpty ? (
+            <section className="train__section">
+              <EmptyState action={{ label: 'Ver la rutina', onClick: () => onOpenRoutine(null) }}>
+                Todavía no hay ninguna rutina guardada.
+              </EmptyState>
+            </section>
+          ) : null}
+
+          {/* The real session for today, carried by the session and not by the template: when
+              the two disagree, the session wins and no day is claimed that has not been
+              scheduled. It is the one place the screen spends the violet fill. */}
+          {todaySession === null ? null : (
+            <section className="train__section">
+              <SectionLabel icon={<Icon name="calendar" size={14} />}>Hoy</SectionLabel>
+              {/* The protagonist, as on Inicio: one step above the canvas, the day at the large
+                  card title, and its one action inside the card it starts. */}
+              <Card className="train-today">
+                <h2 className="ds-card-title ds-card-title--large train-today__title">
+                  {todaySession.title}
+                </h2>
+                {todayDay === null || todayClosed ? null : (
+                  <p className="ds-meta">{formatExerciseCount(todayDay.items.length)}</p>
+                )}
+
+                {todayDay === null ? null : todayClosed ? (
+                  <TextButton
+                    align="start"
+                    className="train-today__action"
+                    onClick={() => onOpenSession(todaySession.sessionId)}
+                  >
+                    Ver el resumen
+                  </TextButton>
+                ) : (
+                  <PrimaryAction
+                    icon="play"
+                    className="train-today__action"
+                    disabled={starting}
+                    onClick={() => onStartDay(todayDay.planDayId)}
+                  >
+                    {starting ? 'Abriendo…' : 'Abrir la sesión de hoy'}
+                  </PrimaryAction>
+                )}
+              </Card>
+
+              {/* Why nothing opened. The sheet repeats the same sentence when it is open, so
+                  this one only belongs to the screen behind it. */}
+              {routine !== null || startNotice === null ? null : startNotice.tone === 'danger' ? (
+                <ErrorBanner
+                  message={startNotice.message}
+                  {...(todayDay === null
+                    ? {}
+                    : { onRetry: () => onStartDay(todayDay.planDayId) })}
+                />
+              ) : (
+                <Banner tone="warning" title={startNotice.message} />
+              )}
+            </section>
+          )}
+
+          {/* One card per routine day: the week is the body of the screen, and each day is a
+              surface the thumb can aim at instead of a line inside one long list. The card is
+              the whole target, and it is still the same `onOpenRoutine(day.planDayId)` the row
+              called; only the shape and the state's carrier changed. */}
+          {view.days.length === 0 ? null : (
+            <section className="train__section">
+              <SectionLabel>Tu rutina</SectionLabel>
+              <ul className="train-days">
+                {view.days.map((day) => {
+                  // `pendiente` is the ordinary state of a fresh week, so three identical words
+                  // in a fixed right-hand column said nothing and cost the titles their line.
+                  // Only the states that carry a fact are written: `hoy` and `hecha`, now as the
+                  // system's chips, which tint their own hue inside `chips.css` — the accent
+                  // budget of a screen file stays the screen file's business. `statusOf` still
+                  // decides all three.
+                  const quiet = day.status.word === 'pendiente';
+                  const tone =
+                    day.status.tone === 'success'
+                      ? 'success'
+                      : day.status.tone === 'accent'
+                        ? 'accent'
+                        : 'neutral';
+                  return (
+                    <li key={day.planDayId} className="train-days__item">
+                      <Card padding="none">
+                        <button
+                          type="button"
+                          className="ds-action train-day"
+                          onClick={() => onOpenRoutine(day.planDayId)}
+                          aria-label={
+                            quiet
+                              ? `${day.title}. ${day.subtitle}.`
+                              : `${day.title}. ${day.subtitle}. ${day.status.word}`
+                          }
+                        >
+                          <span className="train-day__badge" aria-hidden="true">
+                            <Icon name="dumbbell" size={20} />
+                          </span>
+                          <span className="train-day__text">
+                            <span className="ds-card-title train-day__title">{day.title}</span>
+                            <span className="ds-meta">{day.subtitle}</span>
+                          </span>
+                          {quiet ? null : (
+                            <Chip className="train-day__status" tone={tone}>
+                              {day.status.word}
+                            </Chip>
+                          )}
+                          <span className="train-day__chevron" aria-hidden="true">
+                            <Icon name="chevronRight" size={20} />
+                          </span>
+                        </button>
+                      </Card>
+                    </li>
+                  );
+                })}
+              </ul>
+              <TextButton onClick={() => onOpenRoutine(null)}>Ver y editar la rutina</TextButton>
+            </section>
+          )}
+
+          {/* A rest day is not the headline of the screen: the routine days above are. One
+              quiet sentence, after them, and no card to announce it. */}
+          {view.today !== null && view.today.kind === 'rest' ? (
+            <p className="ds-meta train__no-session">
+              Hoy no hay ninguna sesión programada. Descansa, o adelanta un día desde tu rutina.
+            </p>
+          ) : null}
+
+          {view.phase === null ? null : (
+            <section className="train__section">
+              <Card className="train-phase">
+                <div className="ds-row">
+                  <span className="ds-body">{view.phase.label}</span>
+                  <Chip>{view.phase.chip}</Chip>
+                </div>
+                <hr className="ds-hairline" />
+                <p className="ds-caption">{view.phase.note}</p>
+              </Card>
+            </section>
+          )}
+
+        </>
       )}
-
-      {/* One card per routine day: the week is the body of the screen, and each day is a
-          surface the thumb can aim at instead of a line inside one long list. The card is
-          the whole target, and it is still the same `onOpenRoutine(day.planDayId)` the row
-          called; only the shape and the state's carrier changed. */}
-      {view.days.length === 0 ? null : (
-        <section className="train__section">
-          <SectionLabel>Tu rutina</SectionLabel>
-          <ul className="train-days">
-            {view.days.map((day) => {
-              // `pendiente` is the ordinary state of a fresh week, so three identical words
-              // in a fixed right-hand column said nothing and cost the titles their line.
-              // Only the states that carry a fact are written: `hoy` and `hecha`, now as the
-              // system's chips, which tint their own hue inside `chips.css` — the accent
-              // budget of a screen file stays the screen file's business. `statusOf` still
-              // decides all three.
-              const quiet = day.status.word === 'pendiente';
-              const tone =
-                day.status.tone === 'success'
-                  ? 'success'
-                  : day.status.tone === 'accent'
-                    ? 'accent'
-                    : 'neutral';
-              return (
-                <li key={day.planDayId} className="train-days__item">
-                  <Card padding="none">
-                    <button
-                      type="button"
-                      className="ds-action train-day"
-                      onClick={() => onOpenRoutine(day.planDayId)}
-                      aria-label={
-                        quiet
-                          ? `${day.title}. ${day.subtitle}.`
-                          : `${day.title}. ${day.subtitle}. ${day.status.word}`
-                      }
-                    >
-                      <span className="train-day__badge" aria-hidden="true">
-                        <Icon name="dumbbell" size={20} />
-                      </span>
-                      <span className="train-day__text">
-                        <span className="ds-card-title train-day__title">{day.title}</span>
-                        <span className="ds-meta">{day.subtitle}</span>
-                      </span>
-                      {quiet ? null : (
-                        <Chip className="train-day__status" tone={tone}>
-                          {day.status.word}
-                        </Chip>
-                      )}
-                      <span className="train-day__chevron" aria-hidden="true">
-                        <Icon name="chevronRight" size={20} />
-                      </span>
-                    </button>
-                  </Card>
-                </li>
-              );
-            })}
-          </ul>
-          <TextButton onClick={() => onOpenRoutine(null)}>Ver y editar la rutina</TextButton>
-        </section>
-      )}
-
-      {/* A rest day is not the headline of the screen: the routine days above are. One
-          quiet sentence, after them, and no card to announce it. */}
-      {view.today !== null && view.today.kind === 'rest' ? (
-        <p className="ds-meta train__no-session">
-          Hoy no hay ninguna sesión programada. Descansa, o adelanta un día desde tu rutina.
-        </p>
-      ) : null}
-
-      {view.phase === null ? null : (
-        <section className="train__section">
-          <Card className="train-phase">
-            <div className="ds-row">
-              <span className="ds-body">{view.phase.label}</span>
-              <Chip>{view.phase.chip}</Chip>
-            </div>
-            <hr className="ds-hairline" />
-            <p className="ds-caption">{view.phase.note}</p>
-          </Card>
-        </section>
-      )}
-
       {routine === null ? null : (
         <RoutineSheet
           view={view}

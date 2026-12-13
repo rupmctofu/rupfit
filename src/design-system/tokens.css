@@ -24,35 +24,35 @@
   /* The owner's reference, kept dark: a near-black canvas with a violet cast, surfaces a
      step above it, and one lilac accent for the single action. Light remains a peer,
      selected explicitly with `data-theme="light"`. */
-  --color-bg: #12111b;
-  --color-surface: #1e1c2d;
-  --color-surface-raised: #2a2740;
+  --color-bg: #0c0b10;
+  --color-surface: #17161e;
+  --color-surface-raised: #221d30;
   /* The fourth ground: one step above `raised`, for a surface under the pointer or under
      the thumb. Cards separate by tone first, so the border is a decision, not the only
      thing that says where a card ends. */
-  --color-surface-hover: #333052;
-  --color-border: #3b394f;
+  --color-surface-hover: #2d273b;
+  --color-border: #3a3447;
   /* The hairline: the edge of a surface, one step quieter than `border`. Depth arrives from
      the ground ramp above, so the line that says where a card ends is a decision and not
      the only thing holding the shape (T4). Components read this name in `components/*.css`;
      the light peer is outside T4 and keeps drawing its edges with `border`. */
-  --color-hairline: #2f2c45;
+  --color-hairline: #292532;
   --color-text: #f6f3ff;
   --color-muted: #b4b0c9;
   --color-subtle: #858098;
-  --color-accent: #a892ff;
+  --color-accent: #ad83f9;
   --color-accent-ink: #171329;
-  --color-accent-text: #bbaaff;
+  --color-accent-text: #c4a8ff;
   --color-accent-muted: #30294d;
   --color-success: #64d6aa;
   --color-warning: #f0c06a;
   --color-danger: #ff8994;
   /* Chart series, max 4, always paired with direct labels and semantic meaning. */
-  --color-chart-1: #b39bff;
+  --color-chart-1: #b38bf9;
   --color-chart-2: #69b6ff;
   --color-chart-3: #67d2a8;
   --color-chart-4: #f0a875;
-  --color-focus-ring: #bbaaff;
+  --color-focus-ring: #c4a8ff;
 
   /* --------------------------------------------------------- type: families */
   /* The owner's face (odd/tasks/dark-premium-redesign.md, L1), self-hosted from
@@ -273,26 +273,26 @@
 /* Explicit dark is the default, kept so a stored preference keeps working. */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --color-bg: #12111b;
-  --color-surface: #1e1c2d;
-  --color-surface-raised: #2a2740;
-  --color-surface-hover: #333052;
-  --color-border: #3b394f;
+  --color-bg: #0c0b10;
+  --color-surface: #17161e;
+  --color-surface-raised: #221d30;
+  --color-surface-hover: #2d273b;
+  --color-border: #3a3447;
   --color-text: #f6f3ff;
   --color-muted: #b4b0c9;
   --color-subtle: #858098;
-  --color-accent: #a892ff;
+  --color-accent: #ad83f9;
   --color-accent-ink: #171329;
-  --color-accent-text: #bbaaff;
+  --color-accent-text: #c4a8ff;
   --color-accent-muted: #30294d;
   --color-success: #64d6aa;
   --color-warning: #f0c06a;
   --color-danger: #ff8994;
-  --color-chart-1: #b39bff;
+  --color-chart-1: #b38bf9;
   --color-chart-2: #69b6ff;
   --color-chart-3: #67d2a8;
   --color-chart-4: #f0a875;
-  --color-focus-ring: #bbaaff;
+  --color-focus-ring: #c4a8ff;
 }
 
 /* ------------------------------------------------- prefers-reduced-motion (§6.2) */

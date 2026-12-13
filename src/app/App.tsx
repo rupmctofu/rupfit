@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   isSessionRoute,
   isSummaryRoute,
@@ -28,7 +28,10 @@ import { refreshSeededLibrary } from '../features/onboarding/library-refresh';
 import { refreshSeededPlanDays } from '../features/onboarding/plan-refresh';
 import { registerServiceWorker } from '../pwa';
 import { Splash } from './Splash';
-import { GalleryScreen } from './gallery/GalleryScreen';
+const GalleryScreen = lazy(async () => {
+  const { GalleryScreen } = await import('./gallery/GalleryScreen');
+  return { default: GalleryScreen };
+});
 
 // Keep the four tab destinations and their hashes stable; the reference renames the
 // existing plan and metrics surfaces to words people use for those tasks.
@@ -116,7 +119,11 @@ function Screen({ route }: { route: ShellRoute }): React.ReactElement {
     case 'empezar':
       return <HomeScreen />;
     case 'galeria':
-      return <GalleryScreen />;
+      return (
+        <Suspense fallback={<p role="status">Cargando galería…</p>}>
+          <GalleryScreen />
+        </Suspense>
+      );
   }
 }
 

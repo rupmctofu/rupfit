@@ -29,6 +29,43 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 const NOW = 1_760_000_000_000;
 
+it('continues past rows sharing a timestamp without losing sub-millisecond precision', async () => {
+  const updatedAt = '2026-11-09T12:00:00.123456+00:00';
+  const ids = ['first', 'second'].map((id) => `${USER_ID}:${id}`);
+  const filters: string[] = [];
+  const orders: string[] = [];
+  const first = { id: ids[0], updated_at: updatedAt };
+  const second = { id: ids[1], updated_at: updatedAt };
+  const pages = [[first], [second], []];
+  const query = {
+    gte: (_column: string, value: string) => {
+      expect(value).toBe('2026-11-09T12:00:00.123Z');
+      return query;
+    },
+    or: (filter: string) => {
+      filters.push(filter);
+      return query;
+    },
+    order: (column: string) => {
+      orders.push(column);
+      return query;
+    },
+    limit: (size: number) => {
+      expect(size).toBe(1);
+      return Promise.resolve({ data: pages.shift(), error: null });
+    },
+  };
+  const client = { from: () => ({ select: () => query }) };
+  const sync = new SupabaseSyncRemote(client as unknown as SupabaseClient<Database>, { pullLimit: 1 });
+  const result = await sync.pullSince('exercises', Date.parse(updatedAt));
+
+  expect(result.rows.map((row) => row.rowId)).toEqual(['first', 'second']);
+  expect(orders).toEqual(['updated_at', 'id', 'updated_at', 'id', 'updated_at', 'id']);
+  expect(filters).toEqual(ids.map((id) =>
+    `updated_at.gt.${updatedAt},and(updated_at.eq.${updatedAt},id.gt."${id}")`,
+  ));
+});
+
 interface UpsertOptions {
   readonly onConflict: string;
   readonly defaultToNull: boolean;

@@ -16,17 +16,18 @@
  * the list under it.
  */
 
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import {
   Card,
   Chip,
   DataRow,
-  DataStrip,
   EmptyState,
   ErrorBanner,
-  MetricTile,
+  Icon,
+  Numeral,
   PrimaryAction,
   SectionLabel,
+  TextButton,
 } from '../../design-system';
 import { formatDayName } from '../home/format';
 import type { SummaryExerciseView, SummaryView } from './selectors';
@@ -43,11 +44,6 @@ export interface SummaryScreenProps {
   readonly busy?: boolean | undefined;
   /** The demo strip, when the screen is reviewed with fixtures. */
   readonly topSlot?: React.ReactNode;
-}
-
-/** `1 récord` / `3 récords` — the records of the day, counted, never projected. */
-function recordCountLabel(count: number): string {
-  return count === 1 ? '1 récord' : `${String(count)} récords`;
 }
 
 /** `1 ejercicio` / `4 ejercicios` — the length of the list under the label. */
@@ -99,6 +95,14 @@ export function SummaryScreen({
   topSlot,
 }: SummaryScreenProps): React.ReactElement {
   const dayName = formatDayName(view.dayName);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const completed = view.status === 'completed';
+  const metrics = [
+    { label: 'Duración', value: view.totals.duration ?? '—', icon: 'clock' },
+    { label: 'Series', value: view.totals.series, icon: 'dumbbell' },
+    { label: 'Volumen', value: view.totals.volume, unit: 'kg', icon: 'chart' },
+    { label: 'Récords', value: String(view.records.length), icon: 'check' },
+  ] as const;
 
   return (
     <div className="summary">
@@ -108,40 +112,27 @@ export function SummaryScreen({
 
       <div className="summary__scroll">
         <header className="summary__head">
-          <p className="ds-section-label">{view.eyebrow}</p>
-          <h1 className="ds-display-title">{view.title}</h1>
+          <span className={`summary__status${completed ? ' summary__status--completed' : ''}`}>
+            <Icon name={completed ? 'check' : 'clock'} size={38} />
+          </span>
+          <h1 className="ds-screen-title">{completed ? '¡Entrenamiento completado!' : view.title}</h1>
+          <p className="ds-meta">{dayName} · {view.eyebrow}</p>
         </header>
 
         {error === undefined || error === null ? null : <ErrorBanner message={error} onRetry={onRetry} />}
 
-        {/* The protagonist (T10): what the session moved, on the one raised ground of the
-            sheet, with the day it happened. The volume leaves the strip below so the figure
-            the screen exists to answer is read first and only once. */}
-        <Card className="summary__hero" label="Totales de la sesión">
-          <div className="summary__hero-head">
-            <SectionLabel>{dayName}</SectionLabel>
-            {view.records.length === 0 ? null : (
-              <Chip tone="accent" dot>
-                {recordCountLabel(view.records.length)}
-              </Chip>
-            )}
-          </div>
-          <MetricTile label="Volumen" value={view.totals.volume} unit="kg" size="metric" />
-          <div className="ds-hairline" />
-          <DataStrip
-            label="Series y duración"
-            items={[
-              { label: 'Series', value: view.totals.series },
-              { label: 'Duración', value: view.totals.duration ?? '—' },
-            ]}
-          />
-          {view.note === null ? null : (
-            <>
-              <div className="ds-hairline" />
-              <p className="ds-caption">{view.note}</p>
-            </>
-          )}
-        </Card>
+        <dl className="summary__metrics" aria-label="Totales de la sesión">
+          {metrics.map((metric) => (
+            <div className="summary__metric" key={metric.label}>
+              <dt className="ds-caption">{metric.label}</dt>
+              <dd>
+                <Icon name={metric.icon} size={21} />
+                <Numeral value={metric.value} unit={'unit' in metric ? metric.unit : undefined} size="metric-small" />
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {view.note === null ? null : <p className="ds-caption">{view.note}</p>}
 
         {/* The records of the day, with a treatment of their own: the mark at the title role,
             the day it happened beside the word, and the only comparison the app computes
@@ -182,7 +173,7 @@ export function SummaryScreen({
           </EmptyState>
         )}
 
-        <div className="summary__group">
+        <div className="summary__group" ref={detailsRef} tabIndex={-1}>
           <div className="summary__group-head">
             <SectionLabel>Ejercicios</SectionLabel>
             <span className="ds-caption">{exerciseCountLabel(view.exercises.length)}</span>
@@ -198,9 +189,18 @@ export function SummaryScreen({
       {/* The one action of the sheet stays where the thumb is, whatever the length of
           the read-out above it. */}
       <div className="summary__bar">
-        <PrimaryAction onClick={onDone} disabled={busy}>
-          Hecho
+        <PrimaryAction
+          disabled={busy}
+          onClick={() => {
+            detailsRef.current?.focus({ preventScroll: true });
+            detailsRef.current?.scrollIntoView({ block: 'start' });
+          }}
+        >
+          Ver detalle
         </PrimaryAction>
+        <TextButton onClick={onDone} disabled={busy} className="summary__done">
+          Volver al inicio
+        </TextButton>
       </div>
     </div>
   );

@@ -83,7 +83,7 @@ body {
   /* The bar is the surface the screen sits on, one step above the canvas, closed by the
      system's hairline: no blur, no glass, nothing floating over the content. */
   border-top: var(--layout-hairline) solid var(--color-hairline);
-  background: var(--color-surface);
+  background: var(--color-bg);
   padding-bottom: var(--safe-bottom-padding);
 }
 

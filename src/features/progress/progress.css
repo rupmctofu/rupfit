@@ -74,11 +74,8 @@
    are close, and `aria-pressed` carries it without any colour at all. */
 .progress__segment {
   display: flex;
-  gap: 3px;
+  gap: var(--space-2);
   min-width: 0;
-  padding: 3px;
-  border-radius: var(--radius-control-square);
-  background: var(--color-surface);
 }
 
 .progress__segment-option {
@@ -86,8 +83,9 @@
   min-width: 0;
   min-height: var(--target-min);
   padding: 0 var(--space-2);
-  border: var(--layout-hairline) solid transparent;
-  border-radius: var(--radius-control-square);
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
   color: var(--color-muted);
   font-size: var(--text-meta);
   line-height: var(--leading-meta);
@@ -96,9 +94,9 @@
 }
 
 .progress__segment-option[aria-pressed='true'] {
-  border-color: var(--color-border);
-  background: var(--color-surface-raised);
-  color: var(--color-text);
+  border-color: transparent;
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
   font-weight: var(--weight-bold);
 }
 
@@ -108,6 +106,27 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.progress-records-preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.progress-records-preview__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3);
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 /* A group's label and the count it holds, on one line, whatever the label's length. */

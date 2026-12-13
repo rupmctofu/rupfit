@@ -16,6 +16,8 @@ on:
     # installed and tested on the phone before the branch is merged into the native-era
     # `main`, whose documents conflict with the pivot and need a deliberate merge.
     branches: [main, feature/pwa-platform]
+  pull_request:
+    branches: [main, feature/pwa-platform]
   workflow_dispatch:
 
 # Least privilege: read-only by default. `pages: read` lets configure-pages resolve the
@@ -27,7 +29,7 @@ permissions:
 # One deployment at a time. `cancel-in-progress: false` lets a running deploy finish
 # instead of leaving Pages half-published.
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -76,15 +78,18 @@ jobs:
 
       # No `enablement: true`: enabling Pages stays an owner decision in repository settings.
       - name: Configure Pages
+        if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
   deploy:
     name: deploy
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:
