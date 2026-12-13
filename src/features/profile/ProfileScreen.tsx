@@ -43,11 +43,11 @@
  * and the export file name and the launch marker both come from it.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
 import { Banner, Card, DataRow, ErrorBanner, Stepper, TextButton } from '../../design-system';
 import { EQUIPMENT_TYPES, type Equipment } from '../../core/domain';
 import { OWNER_NAME } from '../../core/owner';
-import { BACKUP_SCHEMA_VERSION, type UserProfile } from '../../storage';
+import type { UserProfile } from '../../storage';
 import { useAppServices } from '../../app/providers';
 import { useSync } from '../../cloud/useSync';
 import { createProfileId } from './browser-edges';
@@ -71,8 +71,6 @@ import { useBackupExport } from './useBackupExport';
 import { useProfileData, useUpdateWatch } from './useProfileData';
 import {
   EQUIPMENT_WORD,
-  HEALTH_DETAIL,
-  HEALTH_NOTE,
   MASS_UNITS,
   MASS_UNIT_WORD,
   WEIGHT_GOALS,
@@ -141,35 +139,6 @@ export function ProfileScreen(): React.ReactElement {
     },
     [clock, reload, storage],
   );
-
-  /**
-   * T9 (S12) — the imported activities, one-off bookkeeping that used to sit in Inicio.
-   *
-   * Inicio stopped counting what arrived from elsewhere: the week is what that screen is
-   * for, and a read-only row count is not part of it. It is Perfil's, next to the store
-   * it describes. `null` until the store answers (and after a failed read), so the line
-   * never claims a number it does not have; it re-reads when the snapshot's own activity
-   * count changes, which is what an import moves.
-   */
-  const [importedActivities, setImportedActivities] = useState<number | null>(null);
-  const activityCount = data.snapshot.activities;
-
-  useEffect(() => {
-    if (data.phase !== 'ready') return undefined;
-    let cancelled = false;
-    void storage.activities.all().then(
-      (rows) => {
-        if (cancelled) return;
-        setImportedActivities(rows.filter((row) => row.provenance !== 'manual').length);
-      },
-      () => {
-        if (!cancelled) setImportedActivities(null);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [storage, data.phase, activityCount]);
 
   const installed = installState(data.installed);
   const updateView = updateState({
@@ -261,9 +230,6 @@ export function ProfileScreen(): React.ReactElement {
                 customCount={data.snapshot.customExercises}
                 onWrite={writeProfile}
               />
-              <Note>
-                {HEALTH_NOTE} {HEALTH_DETAIL}
-              </Note>
             </ProfileGroup>
           )}
 
@@ -275,26 +241,9 @@ export function ProfileScreen(): React.ReactElement {
               importAnchor={importAnchor}
             />
 
-            <StorageGroup
-              storage={storage}
-              snapshot={data.snapshot}
-              usage={data.usage}
-              answer={data.storageAnswer}
-              onChanged={() => void reload()}
-            />
+            <StorageGroup storage={storage} onChanged={() => void reload()} />
 
-            {/* S12: what arrived from outside the app, where the store is described. The
-                rows are read-only here — a health import cannot be edited by hand. */}
-            {importedActivities === null || importedActivities === 0 ? null : (
-              <Note>
-                {importedActivities === 1
-                  ? '1 actividad importada'
-                  : `${String(importedActivities)} actividades importadas`}
-                : llegaron de fuera y no se editan aquí.
-              </Note>
-            )}
-
-            <InstallGroup install={installed} schemaVersion={BACKUP_SCHEMA_VERSION} />
+            <InstallGroup install={installed} />
           </ProfileGroup>
         </>
       ) : null}
@@ -441,9 +390,6 @@ function TrainingSection({
           selected={profile.availableEquipment}
           onToggle={(equipment) => onWrite({ availableEquipment: toggle(profile, equipment) })}
         />
-        {profile.availableEquipment.length === 0 ? (
-          <Note>Sin equipo marcado no hay ejercicios que sugerir en Entrenar.</Note>
-        ) : null}
       </div>
 
       <div className="profile__setting">
@@ -454,11 +400,6 @@ function TrainingSection({
           selected={profile.weightGoal === null ? [] : [profile.weightGoal]}
           onToggle={(goal) => onWrite({ weightGoal: profile.weightGoal === goal ? null : goal })}
         />
-        <p className="ds-caption">
-          {profile.weightGoal === null
-            ? 'Sin objetivo. Toca uno para fijarlo.'
-            : 'Toca el objetivo otra vez para quitarlo.'}
-        </p>
       </div>
 
       <div className="profile__setting">
@@ -469,9 +410,6 @@ function TrainingSection({
           selected={[profile.massUnit]}
           onToggle={(unit) => onWrite({ massUnit: unit })}
         />
-        <p className="ds-caption">
-          Los pesos se guardan siempre en kilogramos; la unidad solo cambia cómo se escriben.
-        </p>
       </div>
 
       <DataRow

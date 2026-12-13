@@ -69,12 +69,4 @@ export function defaultProfile(id: string): UserProfile {
 }
 
 /** §7.8: the health empty state. Informational, never blocking, never "denied". */
-export const HEALTH_NOTE = 'Todavía no hay datos de salud importados. Esto no impide entrenar.';
 
-/** The second line that keeps the note honest about what this app does not do. */
-export const HEALTH_DETAIL =
-  'Rupfit no lee Apple Health y no hay app para el reloj. Los pesos y las actividades solo pueden entrar en una copia importada.';
-
-/** §11: the sentence the storage group has to say out loud. */
-export const DURABILITY_NOTE =
-  'Safari puede borrar estos datos. La copia exportada es la única copia duradera.';
