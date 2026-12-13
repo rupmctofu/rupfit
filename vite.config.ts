@@ -26,6 +26,11 @@ export default defineConfig(({ mode }) => {
    * into the client.
    */
   const base = process.env.APP_BASE_PATH ?? '/';
+  /**
+   * The commit this bundle is built from, so the phone can say which deploy it runs. CI
+   * exports `GITHUB_SHA`; anything else stamps nothing and the card says so.
+   */
+  const build = (process.env.GITHUB_SHA ?? '').slice(0, 7);
   const cloud = {
     'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(env.VITE_SUPABASE_URL ?? ''),
     'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(env.VITE_SUPABASE_ANON_KEY ?? ''),
@@ -33,7 +38,7 @@ export default defineConfig(({ mode }) => {
 
   return {
   base,
-  define: cloud,
+  define: { ...cloud, __BUILD__: JSON.stringify(build) },
   plugins: [
     react(),
     VitePWA({

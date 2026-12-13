@@ -12,7 +12,7 @@
  */
 
 import { Card, DataRow, SectionLabel } from '../../design-system';
-import { APP_VERSION } from './copy';
+import { APP_BUILD, APP_VERSION, buildSubtitle } from './copy';
 import type { InstallState } from './device-mode';
 
 export interface InstallGroupProps {
@@ -30,7 +30,7 @@ export function InstallGroup({ install }: InstallGroupProps): React.ReactElement
           subtitle={install.mode === 'installed' ? 'Pantalla de inicio' : 'Safari, con barra del navegador'}
           value={install.word}
         />
-        <DataRow title="Versión de la app" value={APP_VERSION} />
+        <DataRow title="Versión de la app" value={APP_VERSION} subtitle={buildSubtitle(APP_BUILD)} />
       </Card>
     </section>
   );

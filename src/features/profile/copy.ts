@@ -15,6 +15,18 @@ import type { MassUnit, UserProfile, WeightGoal } from '../../storage';
  */
 export const APP_VERSION = '0.1.0';
 
+/**
+ * The commit this bundle was built from, injected by `vite.config.ts`: CI exports
+ * `GITHUB_SHA`, anything else stamps nothing. It exists because the owner could not tell one
+ * deploy from another on the phone, and neither could anyone helping him.
+ */
+export const APP_BUILD: string = typeof __BUILD__ === 'undefined' ? '' : __BUILD__;
+
+/** `Build 9319fd4`, or the honest `Compilación local` when nobody stamped the build. */
+export function buildSubtitle(build: string): string {
+  return build === '' ? 'Compilación local' : `Build ${build}`;
+}
+
 export const MASS_UNITS: readonly MassUnit[] = ['kilograms', 'pounds'];
 
 export const MASS_UNIT_WORD: Record<MassUnit, string> = {

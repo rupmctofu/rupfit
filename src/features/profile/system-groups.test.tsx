@@ -14,6 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { StoragePort } from '../../storage';
 import type { InstallState } from './device-mode';
 import { InstallGroup } from './InstallGroup';
+import { buildSubtitle } from './copy';
 import { StorageGroup } from './StorageGroup';
 
 const INSTALLED: InstallState = {
@@ -59,5 +60,22 @@ describe('the storage group keeps the deletion and loses the figures', () => {
     expect(markup).toContain('Borrar todos los datos');
     expect(markup).not.toContain('Safari puede borrar estos datos');
     expect(markup).not.toContain('Almacenamiento');
+  });
+});
+
+/**
+ * The build the phone is running (owner report, 2026-12-13).
+ *
+ * Five deploys went out and the only way to tell which one a device had was to compare
+ * screenshots. The card now carries the commit the bundle was built from, so "updated" is a
+ * fact and not a guess.
+ */
+describe('the install card names the build it runs', () => {
+  it('prints the stamped commit next to the version', () => {
+    expect(buildSubtitle('9319fd4')).toBe('Build 9319fd4');
+  });
+
+  it('says no stamp for a build nobody stamped, instead of inventing one', () => {
+    expect(buildSubtitle('')).toBe('Compilación local');
   });
 });
