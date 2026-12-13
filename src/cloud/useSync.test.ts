@@ -25,7 +25,7 @@ import {
 } from './useSync';
 import type { MigrationReport } from './migrate';
 import type { SyncService } from './sync';
-import type { OutboxOp, SyncConflict } from './types';
+import type { OutboxOp, SyncConflict, SyncFailure } from './types';
 import type { StoredSyncRow, SyncStoragePort } from '../storage';
 import {
   syncStateWords,
@@ -135,6 +135,7 @@ describe('createSyncRunner: signed out', () => {
       conflicts: 0,
       migrated: null,
       reason: null,
+      failure: null,
     });
   });
 
@@ -168,6 +169,7 @@ describe('createSyncRunner: signed out', () => {
       conflicts: 0,
       migrated: null,
       reason: null,
+      failure: null,
     });
 
     const passes = engine.passes;
@@ -194,6 +196,7 @@ describe('createSyncRunner: the five states', () => {
       conflicts: 0,
       migrated: null,
       reason: null,
+      failure: null,
     });
   });
 
@@ -654,6 +657,7 @@ describe('createSyncRunner: la tarjeta sale de `sincronizando`', () => {
       conflicts: 0,
       migrated: null,
       reason: null,
+      failure: null,
     });
     // Y ningún temporizador queda armado: ni el del tope ni el del rebote.
     expect(manual.scheduled()).toBe(0);
@@ -825,6 +829,55 @@ describe('createSyncRunner: el motivo, para que el fallo diga dónde falló', ()
   });
 });
 
+describe('createSyncRunner: el primer fallo, para que el informe diga qué contestó la nube', () => {
+  const FAILURE: SyncFailure = {
+    stage: 'push',
+    table: 'sets',
+    message: 'duplicate key value violates unique constraint "sets_pkey"',
+  };
+
+  it('lleva el primer fallo de la pasada a la tarjeta, tal cual (S1)', async () => {
+    const engine = new FakeEngine();
+    engine.summary = { status: 'completed', failures: 1, stages: ['push'], failure: FAILURE };
+    const runner = runnerWith(engine, manualTimers().timers);
+
+    runner.setSignedIn(true);
+    await settle();
+
+    expect(runner.state().phase).toBe('failed');
+    expect(runner.state().failure).toEqual(FAILURE);
+  });
+
+  it('no se inventa un fallo cuando la pasada no dejó ninguno', async () => {
+    const engine = new FakeEngine();
+    engine.summary = { status: 'completed', failures: 2, stages: ['store'] };
+    const runner = runnerWith(engine, manualTimers().timers);
+
+    runner.setSignedIn(true);
+    await settle();
+
+    expect(runner.state().phase).toBe('failed');
+    expect(runner.state().failure).toBeNull();
+  });
+
+  it('olvida el fallo en cuanto la fase deja de ser `failed` (S4)', async () => {
+    const engine = new FakeEngine();
+    engine.summary = { status: 'completed', failures: 1, stages: ['push'], failure: FAILURE };
+    const runner = runnerWith(engine, manualTimers().timers);
+
+    runner.setSignedIn(true);
+    await settle();
+    expect(runner.state().failure).toEqual(FAILURE);
+
+    engine.summary = { status: 'completed', failures: 0 };
+    runner.syncNow();
+    await settle();
+
+    expect(runner.state().phase).toBe('synced');
+    expect(runner.state().failure).toBeNull();
+  });
+});
+
 describe('engineOf', () => {
   it('reduces a service pass to a status, a failure count and a pending count', async () => {
     const conflict = {
@@ -850,10 +903,12 @@ describe('engineOf', () => {
 
     const engine = engineOf(service);
     // Las etapas viajan con el resumen: son lo único que permite decir *dónde* falló.
+    // Y el primer fallo viaja entero, que es lo único que permite decir *qué contestó*.
     expect(await engine.pass()).toEqual({
       status: 'completed',
       failures: 1,
       stages: ['pull'],
+      failure: { stage: 'pull', table: 'sets', message: 'sin red' },
     });
     expect(await engine.pendingCount()).toBe(4);
     expect(await engine.conflictCount()).toBe(1);

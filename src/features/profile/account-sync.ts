@@ -13,6 +13,7 @@
  */
 
 import type { EpochMs } from '../../storage';
+import type { SyncFailure } from '../../cloud/types';
 
 /** S8's five states. `pending` is a state, not a number: the count is its word. */
 export type SyncPhase = 'synced' | 'offline' | 'syncing' | 'pending' | 'failed';
@@ -62,6 +63,12 @@ export interface AccountSyncView {
    * tarjeta no acusa a nadie en concreto.
    */
   readonly reason?: SyncFailReason | null | undefined;
+  /**
+   * El primer fallo de la pasada, tal cual lo registró el servicio (S1). Es lo único que
+   * permite contar qué contestó la nube en vez de solo que rechazó algo. Ausente o `null`
+   * = no hay nada que enseñar y la tarjeta no imprime ninguna línea.
+   */
+  readonly failure?: SyncFailure | null | undefined;
   /** `Sincronizar ahora`. */
   readonly onSync?: (() => void) | undefined;
   /** `Reintentar`, on an error. */
@@ -110,6 +117,28 @@ const FAILURE_DETAIL_UNKNOWN = 'Lo que has guardado no se ha perdido: sigue en e
 export function failureDetail(view: AccountSyncView): string {
   const reason = view.reason ?? null;
   return reason === null ? FAILURE_DETAIL_UNKNOWN : FAILURE_DETAIL[reason];
+}
+
+/**
+ * El primer fallo de la pasada en una línea: `<etapa> <tabla>: <mensaje>`, o
+ * `<etapa>: <mensaje>` cuando el fallo no era de una tabla (S1).
+ *
+ * «he actualizado, sale el mansaje de que la sincronizacion no funciona» (L1): la tarjeta
+ * decía que la nube había rechazado algo sin decir qué, y así un problema de permisos, uno
+ * de forma y uno de restricción se leían igual. Esta línea es la respuesta literal del
+ * servicio, sin resumirla ni traducirla.
+ *
+ * `null` cuando no hay nada que enseñar (S3): fuera de la fase `failed`, sin fallo
+ * capturado, o con un mensaje vacío. Nunca un párrafo vacío ni un hueco de relleno.
+ */
+export function failureLine(view: AccountSyncView): string | null {
+  if (view.phase !== 'failed') return null;
+  const failure = view.failure ?? null;
+  if (failure === null) return null;
+  if (failure.message.trim() === '') return null;
+  return failure.table === null
+    ? `${failure.stage}: ${failure.message}`
+    : `${failure.stage} ${failure.table}: ${failure.message}`;
 }
 
 /** `1 cambio pendiente`, `3 cambios pendientes`. */

@@ -100,6 +100,13 @@ export interface SyncPassSummary {
    * sin adivinar. Ausente cuando quien llama no las cuenta.
    */
   readonly stages?: readonly SyncFailure['stage'][];
+  /**
+   * The first failure of the pass, whole (S1 of the diagnosis task). The service already
+   * records it; keeping only the count threw away the server's own words, which is why a
+   * permission problem, a shape problem and a constraint read exactly the same. Absent
+   * when the caller does not capture one, which is not the same as an empty failure.
+   */
+  readonly failure?: SyncFailure | null;
 }
 
 /**
@@ -123,6 +130,9 @@ export function engineOf(service: SyncService): SyncEnginePort {
         status: result.status,
         failures: result.failures.length,
         stages: result.failures.map((failure) => failure.stage),
+        // The first one, not the last: the first failure is the one that explains the
+        // rest, and one line is what the card has room for.
+        failure: result.failures[0] ?? null,
       };
     },
     async pendingCount() {
@@ -163,6 +173,12 @@ export interface SyncViewState {
    * sabemos dónde», que es una respuesta honesta; inventarse un culpable no lo es.
    */
   readonly reason: SyncFailReason | null;
+  /**
+   * The first failure of the failed pass, exactly as the engine recorded it. `null` when
+   * nothing was captured — and, by S4, also whenever the phase is not `failed`: a captured
+   * failure never outlives the error it explains.
+   */
+  readonly failure: SyncFailure | null;
 }
 
 /** `sin conexión` with nothing pending: an app with no account, and no engine yet. */
@@ -173,6 +189,7 @@ export const INERT_SYNC: SyncViewState = {
   conflicts: 0,
   migrated: null,
   reason: null,
+  failure: null,
 };
 
 export interface SyncView extends SyncViewState {
@@ -241,7 +258,10 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
   let watchdog: { readonly handle: unknown } | null = null;
 
   function publish(next: SyncViewState): void {
-    current = next;
+    // S4: the captured failure belongs to the error and to nothing else. Clearing it at
+    // the one place every state is written is what keeps a later phase from inheriting an
+    // old accusation — `sin conexión` after a failure included.
+    current = next.phase === 'failed' ? next : { ...next, failure: null };
     for (const listener of listeners) listener(current);
   }
 
@@ -296,6 +316,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
     conflicts: number,
     migrated: MigratedHistory | null,
     reason: SyncFailReason | null,
+    failure: SyncFailure | null,
   ): SyncViewState {
     const settled = (phase: SyncPhase, lastSyncedAt: EpochMs | null): SyncViewState => ({
       phase,
@@ -306,6 +327,8 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
       // El motivo vive en el error y solo en el error: en `sincronizado` sería una
       // acusación vieja, y en `sin conexión` no hay nada que explicar.
       reason: phase === 'failed' ? reason : null,
+      // El primer fallo, por la misma regla: con la fase (S4).
+      failure: phase === 'failed' ? failure : null,
     });
 
     if (summary.status === 'failed' || summary.failures > 0 || pending === null) {
@@ -391,7 +414,7 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
         if (stopped) return;
         // Nadie contestó dentro del presupuesto: lo único que se sabe es que la respuesta
         // no llegó, y eso es lo que se dice.
-        publish({ ...current, phase: 'failed', reason: 'network' });
+        publish({ ...current, phase: 'failed', reason: 'network', failure: null });
       }, passBudgetMs),
     };
 
@@ -417,7 +440,11 @@ export function createSyncRunner(options: SyncRunnerOptions): SyncRunner {
     // Una cola que no se puede leer es un fallo local con nombre propio; si el paso que
     // falló no dejó etapa (un doble de prueba, por ejemplo), se queda en `null`.
     reason ??= pending === null ? 'queue' : reasonOfStages(summary);
-    if (!stopped) publish(nextState(before, summary, pending, conflicts, migrated, reason));
+    if (!stopped) {
+      publish(
+        nextState(before, summary, pending, conflicts, migrated, reason, summary.failure ?? null),
+      );
+    }
 
     running = false;
     if (rerun && !stopped) {

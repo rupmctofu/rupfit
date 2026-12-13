@@ -32,6 +32,7 @@ import {
   NO_SYNC,
   canRetry,
   canSyncNow,
+  failureLine,
   lastSyncLine,
   migrationLine,
   syncStateWords,
@@ -132,6 +133,9 @@ function SignedIn({ email, sync, busy, onSignOut, message }: SignedInProps): Rea
   // La migración cuenta lo que hizo una vez y se queda hasta cerrar sesión: es el único
   // sitio donde el dueño ve que su historial anterior llegó a la cuenta (S7).
   const moved = migrationLine(sync);
+  // El primer fallo de la pasada, en las palabras del servicio (S1), o `null` cuando no
+  // hay nada que enseñar (S3). Es una línea más, nunca la frase de arriba (S2).
+  const failed = failureLine(sync);
 
   return (
     <>
@@ -157,6 +161,8 @@ function SignedIn({ email, sync, busy, onSignOut, message }: SignedInProps): Rea
           retryLabel="Reintentar"
         />
       ) : null}
+
+      {failed === null ? null : <p className="ds-meta">{failed}</p>}
 
       <div className="profile__account-actions">
         <TextButton onClick={sync.onSync} disabled={!canSyncNow(sync)}>

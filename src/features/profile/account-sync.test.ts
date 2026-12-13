@@ -11,12 +11,14 @@ import {
   NO_SYNC,
   canRetry,
   canSyncNow,
+  failureLine,
   lastSyncLine,
   pendingWord,
   syncStateWords,
   type AccountSyncView,
   type SyncPhase,
 } from './account-sync';
+import type { SyncFailure } from '../../cloud/types';
 
 const view = (phase: SyncPhase, patch: Partial<AccountSyncView> = {}): AccountSyncView => ({
   ...NO_SYNC,
@@ -89,5 +91,45 @@ describe('pendingWord', () => {
   it('speaks about zero and negative counts without a number', () => {
     expect(pendingWord(0)).toBe('Cambios pendientes');
     expect(pendingWord(-1)).toBe('Cambios pendientes');
+  });
+});
+
+/**
+ * S1: el primer fallo de la pasada, con las tres palabras que ya trae `SyncFailure`, para
+ * que el próximo informe diga qué contestó la nube en vez de «la nube rechazó».
+ */
+describe('failureLine', () => {
+  const failure: SyncFailure = {
+    stage: 'push',
+    table: 'sets',
+    message: 'duplicate key value violates unique constraint',
+  };
+
+  it('prints the stage, the table and the message of the failure', () => {
+    expect(failureLine({ ...view('failed'), failure })).toBe(
+      'push sets: duplicate key value violates unique constraint',
+    );
+  });
+
+  it('drops the table when the failure is not about one table', () => {
+    expect(
+      failureLine({ ...view('failed'), failure: { ...failure, stage: 'queue', table: null } }),
+    ).toBe('queue: duplicate key value violates unique constraint');
+  });
+
+  it('says nothing without a captured failure', () => {
+    expect(failureLine(view('failed'))).toBeNull();
+    expect(failureLine({ ...view('failed'), failure: null })).toBeNull();
+  });
+
+  it('says nothing when the failure carries no message', () => {
+    expect(failureLine({ ...view('failed'), failure: { ...failure, message: '' } })).toBeNull();
+    expect(failureLine({ ...view('failed'), failure: { ...failure, message: '   ' } })).toBeNull();
+  });
+
+  it('says nothing outside the failed phase, so an old error does not outlive itself (S4)', () => {
+    for (const phase of ['synced', 'offline', 'syncing', 'pending'] as const) {
+      expect(failureLine({ ...view(phase), failure })).toBeNull();
+    }
   });
 });

@@ -108,10 +108,11 @@ export function ProfileScreen(): React.ReactElement {
       lastSyncedAt: sync.lastSyncedAt,
       migrated: sync.migrated,
       reason: sync.reason,
+      failure: sync.failure,
       onSync: sync.syncNow,
       onRetry: sync.syncNow,
     }),
-    [sync.phase, sync.pending, sync.lastSyncedAt, sync.migrated, sync.reason, sync.syncNow],
+    [sync.phase, sync.pending, sync.lastSyncedAt, sync.migrated, sync.reason, sync.failure, sync.syncNow],
   );
 
   const [saveFailed, setSaveFailed] = useState(false);
