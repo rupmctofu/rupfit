@@ -1,50 +1,6 @@
-/**
- * Perfil — profile and goals, units, the exercise library entry, training settings,
- * backup, storage, install and update (design-system §8, task T7; specs S2, S5, S6).
- *
- * The screen is three named groups in reading order (`odd/tasks/dark-premium-redesign.md`
- * T9), and the three platform notices come first because each is a fact the owner must be
- * able to see without scrolling. After them the order is the owner's own data first and
- * the operational details last: who they are and how they train, then the copy, the store
- * and the build. A setting is a compact labelled row inside one card, never a section of
- * its own.
- *
- * | group            | blocks, in this order                                                    |
- * | ---------------- | ------------------------------------------------------------------------ |
- * | platform notices | storage evicted, not installed, update available                         |
- * | Cuenta           | the identity card, then the account and its sync state                   |
- * | Entrenamiento    | equipment, weight goal, units, the library entry, the health note         |
- * | Sistema          | backup, storage, imported activities, install and version                 |
- *
- * The grouping is presentation only (S4): the same blocks, settings, actions and order as
- * before. Two things moved and neither is behaviour — the group headings now carry the
- * names, so the account card stops printing a `Cuenta` label the group already says, and
- * the health note stays where it was, under the training settings it belongs to.
- *
- * The states, per block, unchanged by T9:
- *
- * - identity — no profile yet, saved, save failed;
- * - account — no project, signed out, signed in; sync synced / offline / syncing /
- *   pending / failed (spec S2, S8);
- * - training — days per week, equipment, empty equipment, goal, units, library entry;
- * - backup — export idle / in progress / done / **result unknown** / impossible; import
- *   idle / invalid (with its path) / valid / restoring / merging / failed / report;
- * - storage — what is stored, space if the browser says, persistence unknown/yes/no,
- *   deletion closed / open / confirmed / in progress / failed / done;
- * - install — installed or in a tab, app version, backup format version.
- *
- * The identity card carries the one mark of this screen, the `R` monogram asset, and no
- * artwork: the app has no photo, no level and no notification of its own, so the card
- * states the name and what the profile currently says (`goalsLine`) instead. It is the
- * group's own lead and the one tonal step above the canvas, the step Inicio gives its
- * today card.
- *
- * Nothing here reads the clock on its own: `useAppServices()` provides the one clock,
- * and the export file name and the launch marker both come from it.
- */
-
+/** Ajustes keeps infrequent controls behind named disclosures without changing stored data. */
 import { Suspense, lazy, useCallback, useMemo, useRef, useState } from 'react';
-import { Banner, Card, DataRow, ErrorBanner, Stepper, TextButton } from '../../design-system';
+import { Banner, Card, DataRow, ErrorBanner, Icon, TextButton } from '../../design-system';
 import { EQUIPMENT_TYPES, type Equipment } from '../../core/domain';
 import { OWNER_NAME } from '../../core/owner';
 import type { UserProfile } from '../../storage';
@@ -76,7 +32,6 @@ import {
   WEIGHT_GOALS,
   WEIGHT_GOAL_WORD,
   defaultProfile,
-  goalsLine,
 } from './copy';
 import './profile.css';
 
@@ -120,6 +75,7 @@ export function ProfileScreen(): React.ReactElement {
   const draftId = useRef<string | null>(null);
   const lastPatch = useRef<Partial<UserProfile>>({});
   const importAnchor = useRef<HTMLDivElement | null>(null);
+  const backups = useRef<HTMLDetailsElement | null>(null);
 
   profileRef.current = data.profile;
 
@@ -156,6 +112,7 @@ export function ProfileScreen(): React.ReactElement {
     // The import form is intentionally tucked behind a native disclosure so export stays
     // visible and the most-used profile controls keep first place. An eviction banner is
     // a direct request to restore: open the disclosure before moving focus into it.
+    if (backups.current !== null) backups.current.open = true;
     anchor.closest('details')?.setAttribute('open', '');
     anchor.scrollIntoView({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
@@ -166,7 +123,7 @@ export function ProfileScreen(): React.ReactElement {
 
   return (
     <div className="profile">
-      <h1 className="ds-screen-title">Perfil</h1>
+      <h1 className="ds-screen-title">Ajustes</h1>
 
       {/* §7.8: the evicted state is the only platform state that is not dismissible. */}
       {state === 'evicted' && data.marker !== null ? (
@@ -176,14 +133,6 @@ export function ProfileScreen(): React.ReactElement {
           action={{ label: 'Importar copia', onClick: goToImport }}
         />
       ) : null}
-
-      {installed.advisory === null ? null : (
-        <Banner
-          tone="warning"
-          title={installed.advisory.title}
-          action={{ label: 'Exportar copia', onClick: () => exportControl.start() }}
-        />
-      )}
 
       {updateView.phase === 'idle' ? null : (
         <Banner
@@ -217,74 +166,73 @@ export function ProfileScreen(): React.ReactElement {
             onRetry={() => writeProfile(lastPatch.current)}
           />
 
-          <ProfileGroup id="perfil-cuenta" title="Cuenta y sincronización">
+          <SettingsGroup title="Cuenta y sincronización">
             <Suspense fallback={null}>
               <AccountGroup sync={accountSync} showLabel={false} />
             </Suspense>
-          </ProfileGroup>
+          </SettingsGroup>
 
-          {data.profile === null ? null : (
-            <ProfileGroup id="perfil-entrenamiento" title="Entrenamiento">
-              <TrainingSection
-                profile={data.profile}
-                libraryCount={data.snapshot.exercises}
-                customCount={data.snapshot.customExercises}
-                onWrite={writeProfile}
+          <SettingsGroup title="Rutinas y calendario">
+            <Card padding="list">
+              <DataRow
+                title="Gestionar rutinas y ejercicios"
+                onSelect={() => { window.location.hash = '#/entrenar'; }}
               />
-            </ProfileGroup>
-          )}
+              <DataRow
+                title="Plan semanal y fútbol"
+                onSelect={() => { window.location.hash = '#/inicio/agenda'; }}
+              />
+            </Card>
+            {data.profile === null ? null : (
+              <TrainingSection profile={data.profile} onWrite={writeProfile} />
+            )}
+          </SettingsGroup>
 
-          <ProfileGroup id="perfil-sistema" title="Sistema">
+          <SettingsGroup title="Copia de seguridad" detailsRef={backups}>
+            {installed.advisory === null ? null : (
+              <Banner
+                tone="warning"
+                title={installed.advisory.title}
+                action={{ label: 'Exportar copia', onClick: () => exportControl.start() }}
+              />
+            )}
             <BackupGroup
               storage={storage}
               exportControl={exportControl}
               onChanged={() => void reload()}
               importAnchor={importAnchor}
+              showLabel={false}
             />
+          </SettingsGroup>
 
+          <SettingsGroup title="Almacenamiento y versión">
             <StorageGroup storage={storage} onChanged={() => void reload()} />
-
             <InstallGroup install={installed} />
-          </ProfileGroup>
+            {update.runtime.detail === null ? null : (
+              <Note>No se pudo comprobar el funcionamiento sin conexión.</Note>
+            )}
+          </SettingsGroup>
         </>
       ) : null}
-
-      {update.runtime.detail === null ? null : (
-        <Note>
-          Sin service worker en esta visita: la app funciona, pero la copia offline depende de la
-          siguiente carga. ({update.runtime.detail})
-        </Note>
-      )}
     </div>
   );
 }
 
-interface ProfileGroupProps {
-  readonly id: string;
+interface SettingsGroupProps {
   readonly title: string;
   readonly children: React.ReactNode;
+  readonly detailsRef?: React.RefObject<HTMLDetailsElement | null>;
 }
 
-/**
- * One of the three groups of Perfil (T9): `Cuenta`, `Entrenamiento`, `Sistema`.
- *
- * The group is the screen's only new structure, and it is structure in the literal sense:
- * a `section` named by its own heading, so the three chapters are walkable with a screen
- * reader and separable with the eye. Nothing inside it changed owner: each block still
- * renders itself, keeps its own order and its own actions, and a group with nothing to
- * show is not drawn at all. `id` is explicit rather than `useId` so the anchor of a group
- * is readable in the markup that produced it.
- */
-function ProfileGroup({ id, title, children }: ProfileGroupProps): React.ReactElement {
-  const headingId = `${id}-titulo`;
-
+export function SettingsGroup({ title, children, detailsRef }: SettingsGroupProps): React.ReactElement {
   return (
-    <section className="profile__group" aria-labelledby={headingId}>
-      <h2 className="profile__group-title" id={headingId}>
-        {title}
-      </h2>
-      {children}
-    </section>
+    <details className="profile__group" ref={detailsRef}>
+      <summary className="profile__group-trigger">
+        <span>{title}</span>
+        <Icon name="chevronDown" size={18} />
+      </summary>
+      <div className="profile__group-body">{children}</div>
+    </details>
   );
 }
 
@@ -330,7 +278,7 @@ export function ProfileSection({
             {profile === null ? (
               <>
                 <p className="ds-body">
-                  Todavía no hay perfil. Crea uno con los valores de partida y ajústalo aquí.
+                  Aún no tienes perfil.
                 </p>
                 <TextButton align="start" onClick={() => onWrite({})}>
                   Crear perfil
@@ -339,8 +287,6 @@ export function ProfileSection({
             ) : (
               <>
                 <p className="ds-card-title ds-card-title--large">{OWNER_NAME}</p>
-                <span className="ds-meta">Así te saluda Inicio. No se cambia.</span>
-                <p className="ds-caption">{goalsLine(profile)}</p>
               </>
             )}
           </div>
@@ -356,8 +302,6 @@ export function ProfileSection({
 
 interface TrainingSectionProps {
   readonly profile: UserProfile;
-  readonly libraryCount: number;
-  readonly customCount: number;
   readonly onWrite: (patch: Partial<UserProfile>) => void;
 }
 
@@ -371,8 +315,6 @@ interface TrainingSectionProps {
  */
 function TrainingSection({
   profile,
-  libraryCount,
-  customCount,
   onWrite,
 }: TrainingSectionProps): React.ReactElement {
   return (
@@ -413,17 +355,6 @@ function TrainingSection({
         />
       </div>
 
-      <DataRow
-        title="Ejercicios"
-        subtitle={
-          customCount > 0 ? `Biblioteca y rutina · ${customCount} propios` : 'Biblioteca y rutina'
-        }
-        value={String(libraryCount)}
-        onSelect={() => {
-          window.location.hash = '#/entrenar';
-        }}
-        selectLabel={`Ejercicios, ${libraryCount} en la biblioteca. Abre Entrenar.`}
-      />
     </Card>
   );
 }

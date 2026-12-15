@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { UserProfile } from '../../storage';
-import { ProfileSection } from './ProfileScreen';
+import { ProfileSection, SettingsGroup } from './ProfileScreen';
 
 /** The profile the app finds on a device that signed in before S4: the derived handle. */
 const PROFILE: UserProfile = {
@@ -60,4 +60,16 @@ describe('the name Perfil draws (S4)', () => {
     expect(markup).toContain('Rup');
     expect(markup).not.toContain('<input');
   });
+});
+
+it('keeps secondary settings reachable in a closed native disclosure', () => {
+  const markup = renderToStaticMarkup(
+    <SettingsGroup title="Rutinas y calendario">
+      <a href="#/inicio/agenda">Plan semanal y fútbol</a>
+    </SettingsGroup>,
+  );
+  expect(markup).toContain('<details class="profile__group">');
+  expect(markup).toContain('Rutinas y calendario');
+  expect(markup).toContain('#/inicio/agenda');
+  expect(markup).not.toMatch(/<details[^>]+open/);
 });

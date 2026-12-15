@@ -16,15 +16,35 @@
   padding-top: var(--space-4);
 }
 
-/* The tab's header (T7): the screen title and the segment control that chooses the panel.
-   The control sits directly under the title — a thumb's reach at 320–430 px — and its
-   options keep the 48 px floor of §3 rather than the artboard's 34 px. */
-.progress__top {
-  display: flex;
-  flex-direction: column;
+/* Analysis and optional activity are collapsed beneath logged workouts. */
+.progress__extras,
+.progress__more-body {
+  display: grid;
   gap: var(--space-3);
   min-width: 0;
 }
+
+.progress__more {
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.progress__more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--target-min);
+  padding: var(--space-3);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  list-style: none;
+}
+
+.progress__more > summary::-webkit-details-marker { display: none; }
+.progress__more[open] > summary svg { transform: rotate(180deg); }
+.progress__more-body { padding: 0 var(--space-3) var(--space-3); }
 
 /* One panel of the tab: the blocks it stacks, at the screen's own rhythm. */
 .progress__panel {

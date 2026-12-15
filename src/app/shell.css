@@ -75,11 +75,7 @@ body {
   position: sticky;
   bottom: 0;
   display: grid;
-  /* Four destinations and one action: the action's column is as wide as the control itself
-     (its label plus padding, ~73 px), and the four 1fr columns take the rest — ~62 px per
-     destination at 320 px, ~89 px at 430 px. Nothing wraps and the four tabs never become
-     five. */
-  grid-template-columns: repeat(2, 1fr) auto repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   /* The bar is the surface the screen sits on, one step above the canvas, closed by the
      system's hairline: no blur, no glass, nothing floating over the content. */
   border-top: var(--layout-hairline) solid var(--color-hairline);
@@ -136,54 +132,14 @@ body {
   }
 }
 
-/* ------------------------------------------------------- Tu Entreno (S1)
-   The centre of the bar is the mark, not a phrase: the lilac disc lifted off the bar with
-   the R drawn in the accent's ink. It keeps its slot — the third of five columns, between
-   the second and third destination — so the four tabs stay four and the action stays where
-   the thumb already learned it. It stays a 52 px circle, above the 48 px target, so the
-   affordance survives one-handed use without a label to read; `.tabbar` in the selector
-   keeps these overrides above the component styles whatever order the sheets load in. */
-.tabbar .tabbar__train {
-  align-self: center;
-  justify-self: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  min-width: 52px;
-  padding: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  /* Lifted, never taller than its slot: nothing overlaps a destination. The lift is a
-     token because the same depth is the system's answer for anything raised off its own
-     ground. */
-  transform: translateY(-10px);
-  box-shadow: var(--shadow-lift);
+.shell[data-route='inicio'] {
+  height: 100dvh;
+  overflow: hidden;
 }
 
-/* A busy start is a disc that is still the disc: the ground drops to the raised step and
-   the mark fades, but the shape, the seat and the shadow stay, so nothing jumps when the
-   write resolves. */
-.tabbar .tabbar__train:disabled {
-  background: var(--color-surface-raised);
-}
-
-.tabbar__train-mark {
-  display: block;
-  width: 26px;
-  height: auto;
-}
-
-.tabbar .tabbar__train:disabled .tabbar__train-mark {
-  opacity: 0.5;
-}
-
-/* The action's outcome, between the screen and the bar it came from. The bottom padding is
-   what the raised pill borrows; without it a banner would touch the button. */
-.shell__notice {
-  padding: var(--space-2) var(--layout-screen-padding) var(--space-4);
-  background: var(--color-bg);
+.shell[data-route='inicio'] .shell__main {
+  min-height: 0;
+  padding-bottom: 0;
 }
 
 /* ------------------------------------------------------------- the entry screen */

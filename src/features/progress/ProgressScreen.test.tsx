@@ -13,6 +13,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActivitySection } from './ProgressScreen';
+import { HistorialScreen } from './HistorialScreen';
+import { at, exerciseSession, session, set } from './fixtures';
 import { ACTIVITY_DELETE_COPY, NO_DELETION, type ActivityDeletionState } from '../home/deletion';
 import type { ActivityView } from '../home/selectors';
 
@@ -84,8 +86,49 @@ describe('the activities of Progreso (T9, S12)', () => {
     expect(settled).toContain(ACTIVITY_DELETE_COPY.deleted);
 
     const empty = renderToStaticMarkup(<ActivitySection view={EMPTY} deletion={IDLE} />);
-    expect(empty).toContain('Todavía no hay actividad registrada. Esto no impide entrenar.');
+    expect(empty).toContain('Sin actividades registradas.');
     // No rows, no bin: the empty state is a sentence, not a list of nothing.
     expect(empty).not.toContain('aria-label="Eliminar');
+  });
+});
+
+describe('the simple history list', () => {
+  const overview = {
+    onBack: () => undefined,
+    onOpenExercise: () => undefined,
+    onStartTraining: () => undefined,
+    onDeleteSession: async () => undefined,
+    overviewExtras: <details><summary>Progreso y peso</summary></details>,
+  };
+
+  it('keeps logged workouts above optional tools, with no row-level delete button', () => {
+    const scheduledDate = at(2026, 11, 12);
+    const markup = renderToStaticMarkup(
+      <HistorialScreen
+        {...overview}
+        sessions={[
+          session({
+            dayName: 'Empuje',
+            scheduledDate,
+            exercises: [exerciseSession({ sets: [set({ weightKg: 20, actualReps: 8, confirmedAt: scheduledDate })] })],
+          }),
+          session({ dayName: 'Tracción pendiente', scheduledDate, status: 'inProgress' }),
+        ]}
+      />,
+    );
+
+    expect(markup).toContain('Empuje');
+    expect(markup.indexOf('Empuje')).toBeLessThan(markup.indexOf('Progreso y peso'));
+    expect(markup).toContain('Ver sesiones sin series');
+    expect(markup).not.toContain('Tracción pendiente');
+    expect(markup).not.toContain('Eliminar la sesión');
+    expect(markup).not.toContain('Duración acumulada');
+  });
+
+  it('uses a single empty-state message and routes training to today', () => {
+    const markup = renderToStaticMarkup(<HistorialScreen {...overview} sessions={[]} />);
+    expect(markup).toContain('Aún no has registrado ningún entreno.');
+    expect(markup).toContain('Ir a Hoy');
+    expect(markup).not.toContain('Resumen semanal');
   });
 });

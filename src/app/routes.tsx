@@ -22,6 +22,7 @@ import { useEffect, useState } from 'react';
  */
 export const ROUTES = [
   'inicio',
+  'inicio/agenda',
   'entrenar',
   'progreso',
   'perfil',
@@ -47,6 +48,7 @@ const DEFAULT_ROUTE: Route = 'inicio';
 
 /** The tab a route belongs to: a drill-down lights up its parent tab. */
 export function tabFor(route: Route): Route {
+  if (route === 'entrenar' || route === 'inicio/agenda') return 'perfil';
   if (
     route === 'progreso/historial' ||
     route === 'progreso/peso' ||

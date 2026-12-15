@@ -228,25 +228,12 @@
   min-width: 0;
 }
 
-/*
- * The prescription as figures (T6, S1): the planned sets and the target reps side by side at
- * the session's rep numeral — 44 px, tabular, so `8` → `10` never moves a neighbour — one
- * hairline above the load, which the weight summary sets at 60 px. Numbers first, words as
- * their labels.
- *
- * `flex-wrap` is the safety valve: a wider label, a translated one or an enlarged text
- * setting wraps the second figure onto its own column instead of pushing the card past the
- * phone, and `min-width: 0` on the cells is what lets it wrap at all.
- */
-.session-card__prescription {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.session-card__load,
+/* Keep the prescription on one line unless the viewport or font needs more room. */
 .session-card__figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
   min-width: 0;
   padding: var(--space-2);
@@ -255,27 +242,11 @@
   background: var(--color-surface-raised);
 }
 
-.session-card__figure {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-
 .session-card__figure > svg {
+  align-self: center;
   color: var(--color-accent-text);
 }
 
-.session-card__load .ds-row {
-  flex-wrap: wrap;
-}
-
-.session-card__load .ds-weight-summary__keys {
-  gap: var(--space-1);
-}
-
-.session-card__load .ds-weight-summary__weight,
 .session-card__figure-value {
   font-family: var(--font-numeric);
   font-size: var(--text-title);
@@ -283,15 +254,7 @@
   letter-spacing: var(--tracking-title);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum' 1;
   color: var(--color-text);
-}
-
-.session-card__compare {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-  min-width: 0;
 }
 
 .session-card__sets {
@@ -484,14 +447,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The muscle group and the material: the two attributes the set rows never say. */
-.session-hero__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
 /*
  * The ring is sized by its slot — the hero's 116 px dial — and keeps every arc and every state
  * (`SessionRing`). The spoken list it carries is unchanged, and the arcs keep the thickness
@@ -638,16 +593,6 @@
   min-width: 0;
 }
 
-.session__register-context {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  margin-bottom: var(--space-1);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
 .session__draft-weight {
   white-space: nowrap;
 }
@@ -784,24 +729,6 @@
 /* The quieter of two competing actions (§7.1): a pill, never a second accent fill. Its words
    wrap instead of ellipsizing — a clipped control says nothing, and a two-line label is what
    `Descartar y guardar parcial` needs at 320 px. */
-.session__ghost {
-  flex: 0 1 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-control);
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-  font-size: var(--text-meta);
-  line-height: var(--leading-meta);
-  font-weight: var(--weight-semibold);
-  text-align: center;
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-
 .session__keypad {
   flex: none;
   /* Pinned to the same edge as the action bar, and above it: the pad is opened to finish
@@ -947,4 +874,54 @@
  */
 .session-card__hold {
   display: contents;
+}
+
+/* The work fits first; the illustrated progress ring no longer takes its own row. */
+.session-hero {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+}
+.session-hero__dial {
+  width: clamp(72px, 11dvh, 100px);
+}
+.session-hero__art {
+  width: clamp(48px, 7.5dvh, 70px);
+}
+.session-card {
+  gap: var(--space-2);
+}
+.session-card__more {
+  border-top: var(--layout-hairline) solid var(--color-hairline);
+  padding-top: var(--space-1);
+}
+.session-card__more summary {
+  min-height: var(--target-min);
+  cursor: pointer;
+  padding-block: var(--space-3);
+}
+.session-card__extras {
+  display: grid;
+  gap: var(--space-2);
+}
+.session-card__extras p {
+  margin: 0;
+}
+.session__bar {
+  margin-top: auto;
+}
+.session__done {
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  text-align: center;
+}
+.session__done-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  aspect-ratio: 1;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
 }

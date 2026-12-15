@@ -1,62 +1,18 @@
-/**
- * `#/empezar` — the first run, in one screen (FR-1.1 – FR-1.5, FR-2.1, FR-3.1, FR-4.1).
- *
- * The shell shows this screen instead of a tab whenever `setupOffer` says the store cannot
- * train yet, because the alternative was the state this task exists to remove: eight
- * finished screens, every one of them refusing for a different reason, and no control
- * anywhere that could write a profile, a library or a plan.
- *
- * | state the owner sees | when |
- * | --- | --- |
- * | the form, with the fields of FR-1.1 the app still asks (goal and equipment) | no profile yet |
- * | the form, with the stored profile prefilled and a banner saying what is missing | a profile but no plan |
- * | the summary and one additive action | reached at `#/empezar` with everything already there |
- * | `No se pudieron leer tus datos` and `Reintentar` | the read failed |
- *
- * Three rules the screen keeps:
- *
- * 1. **No clock, no port, no decision of its own.** The instant comes from
- *    `useAppServices()`, the writes go through `writeStartingPoint`, and whether the setup
- *    is offered at all is `setupOffer`'s answer — nothing here is worth testing that is not
- *    already tested.
- * 2. **Nothing is claimed before it is written.** The action says `Preparando…` while the
- *    sequence runs and the screen lands on Inicio only after the last write resolved (S3).
- * 3. **The plan is named, not described.** The owner sees the three day names, the size of
- *    the library and the block they will start in, so nothing about the starting point is a
- *    surprise on the first session (FR-4.7).
- */
-
 import { useCallback, useRef, useState } from 'react';
 import {
   Banner,
-  Card,
   ErrorBanner,
   PrimaryAction,
-  SectionLabel,
-  Stepper,
   TextButton,
 } from '../../design-system';
 import { EQUIPMENT_TYPES, type Equipment } from '../../core/domain';
-import { OWNER_NAME } from '../../core/owner';
-import { SEED_EXERCISES, START_PHASE_STATE, seedPlanDays } from '../../core/seed';
-import type { UserProfile, WeightGoal } from '../../storage';
+import type { UserProfile } from '../../storage';
 import { useAppServices } from '../../app/providers';
 import { createProfileId } from './browser-edges';
 import { ChipChoices } from './fields';
 import { writeStartingPoint } from './starting-point';
 import type { SetupGate } from './useSetupGate';
 import './onboarding.css';
-
-/** `SENTADILLA / PIERNA` → `Sentadilla / Pierna`, the way the artboards write a day. */
-function dayTitle(name: string): string {
-  return name
-    .split('/')
-    .map((part) => {
-      const trimmed = part.trim().toLowerCase();
-      return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-    })
-    .join(' / ');
-}
 
 /** The equipment the artboard assumes ("Plan de 3 días · gimnasio"), as Perfil defaults it. */
 const GYM_EQUIPMENT: readonly Equipment[] = ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'];
@@ -69,21 +25,6 @@ const EQUIPMENT_WORD: Record<Equipment, string> = {
   bodyweight: 'Peso corporal',
   band: 'Banda',
 };
-
-const WEIGHT_GOALS: readonly WeightGoal[] = ['maintain', 'lose', 'gain'];
-
-const WEIGHT_GOAL_WORD: Record<WeightGoal, string> = {
-  maintain: 'Mantener peso',
-  lose: 'Perder peso',
-  gain: 'Ganar peso',
-};
-
-/** The rotation as a sentence: `Sentadilla / Pierna · Peso muerto / Tracción · …`. */
-function rotationLine(): string {
-  return seedPlanDays()
-    .map((day) => dayTitle(day.name))
-    .join(' · ');
-}
 
 export interface SetupScreenProps {
   readonly gate: SetupGate;
@@ -131,8 +72,6 @@ function SetupForm({ gate, onDone }: SetupScreenProps): React.ReactElement {
   // cambie —«pon rup y que no sea editable»—, así que el primer arranque escribe el perfil
   // sin nombre y una segunda pasada conserva el que ya hubiera: la fila guardada no se
   // reescribe nunca por esto.
-  const [goal, setGoal] = useState<WeightGoal | null>(stored?.weightGoal ?? null);
-  const [days, setDays] = useState(stored?.weeklyTrainingDays ?? 3);
   const [equipment, setEquipment] = useState<readonly Equipment[]>(
     stored?.availableEquipment ?? GYM_EQUIPMENT,
   );
@@ -155,10 +94,10 @@ function SetupForm({ gate, onDone }: SetupScreenProps): React.ReactElement {
       // Units and the rest timer are Perfil's, not the first run's (FR-1.1 lists four
       // fields, not six); keeping the stored values means a rerun loses nothing.
       massUnit: stored?.massUnit ?? 'kilograms',
-      weightGoal: goal,
-      weeklyTrainingDays: days,
+      weightGoal: stored?.weightGoal ?? null,
+      weeklyTrainingDays: stored?.weeklyTrainingDays ?? 3,
       availableEquipment: equipment,
-      autoStartRestTimer: stored?.autoStartRestTimer ?? true,
+      autoStartRestTimer: stored?.autoStartRestTimer ?? false,
     };
 
     setBusy(true);
@@ -173,95 +112,27 @@ function SetupForm({ gate, onDone }: SetupScreenProps): React.ReactElement {
       setBusy(false);
       onDone();
     })();
-  }, [clock, days, equipment, goal, onDone, storage, stored]);
+  }, [clock, equipment, onDone, storage, stored]);
 
   const noEquipment = equipment.length === 0;
 
   return (
     <div className="setup">
-      <h1 className="ds-screen-title">
-        {stored === undefined ? 'Empecemos' : 'Terminemos de preparar la app'}
-      </h1>
-      <p className="ds-body ds-body--muted">
-        {stored === undefined
-          ? `Dos respuestas y tendrás una biblioteca de ejercicios, tus ${String(seedPlanDays().length)} días de rutina y un punto de partida para la primera sesión.`
-          : 'Tu perfil ya está guardado. Falta la biblioteca de ejercicios y la rutina, y con esto se escriben.'}
-      </p>
-
-      <section className="setup__section">
-        <SectionLabel>Tú</SectionLabel>
-        <Card>
-          <span className="ds-meta">Objetivo de peso</span>
-          <ChipChoices
-            label="Objetivo de peso"
-            choices={WEIGHT_GOALS.map((value) => ({ value, word: WEIGHT_GOAL_WORD[value] }))}
-            selected={goal === null ? [] : [goal]}
-            onToggle={(value) => setGoal((current) => (current === value ? null : value))}
-          />
-          <p className="ds-caption">
-            {goal === null
-              ? 'Sin objetivo. Toca uno para fijarlo; se puede quitar después.'
-              : 'Toca el objetivo otra vez para quitarlo.'}
-          </p>
-
-          {/* No day count here either: the programme has the days it has, and choosing
-              them was never the owner's ask (odd/tasks/training-program.md L11). The stored
-              value still follows the seeded rotation so nothing downstream reads a lie. */}
-        </Card>
-      </section>
-
-      <section className="setup__section">
-        <SectionLabel>Equipo</SectionLabel>
-        <Card>
-          <span className="ds-meta">Equipo disponible</span>
-          <ChipChoices
-            label="Equipo disponible"
-            choices={EQUIPMENT_TYPES.map((value) => ({ value, word: EQUIPMENT_WORD[value] }))}
-            selected={equipment}
-            onToggle={toggle}
-          />
-          <p className="ds-caption">
-            De partida damos por hecho un gimnasio, como el diseño. Quita lo que no tengas.
-          </p>
-        </Card>
-        {noEquipment ? (
-          <Banner
-            tone="warning"
-            title="Marca al menos un equipo."
-            text="La rutina de partida usa barra, mancuernas, máquina o polea."
-          />
-        ) : null}
-      </section>
-
-      <section className="setup__section">
-        <SectionLabel>Lo que se va a crear</SectionLabel>
-        <Card>
-          <div className="setup__row">
-            <span className="ds-body">Biblioteca</span>
-            <span className="ds-meta">{`${String(SEED_EXERCISES.length)} ejercicios`}</span>
-          </div>
-          <hr className="ds-hairline" />
-          <div className="setup__row">
-            <span className="ds-body">Rutina de 3 días</span>
-            <span className="ds-meta">empieza el primero</span>
-          </div>
-          <p className="ds-caption">{rotationLine()}</p>
-          <hr className="ds-hairline" />
-          <div className="setup__row">
-            <span className="ds-body">Bloque de readaptación</span>
-            <span className="ds-meta">{`semana ${String(START_PHASE_STATE.block)} de 4`}</span>
-          </div>
-          <p className="ds-caption">
-            Empiezas con poco volumen y cargas conservadoras, y se avanza al siguiente bloque
-            cuando se cumplen los criterios de la semana.
-          </p>
-        </Card>
-      </section>
-
+      <h1 className="ds-screen-title">Prepara tus rutinas</h1>
+      <p className="ds-body ds-body--muted">Pierna, Empuje y Tracción. Movilidad + core es opcional.</p>
+      <details className="setup__options">
+        <summary>Elegir equipo</summary>
+        <ChipChoices
+          label="Equipo disponible"
+          choices={EQUIPMENT_TYPES.map((value) => ({ value, word: EQUIPMENT_WORD[value] }))}
+          selected={equipment}
+          onToggle={toggle}
+        />
+      </details>
+      {noEquipment ? <Banner tone="warning" title="Marca al menos un tipo de equipo." /> : null}
       {failure === null ? null : <ErrorBanner message={failure} onRetry={submit} />}
-
       <PrimaryAction disabled={busy || noEquipment} onClick={submit}>
-        {busy ? 'Preparando…' : 'Crear mi punto de partida'}
+        {busy ? 'Preparando…' : 'Preparar y entrar'}
       </PrimaryAction>
     </div>
   );
@@ -282,7 +153,6 @@ function AlreadyStarted({ gate, onDone }: SetupScreenProps): React.ReactElement 
   const [written, setWritten] = useState<readonly string[] | null>(null);
 
   const stored = gate.profile;
-  const planDays = gate.plan.length;
 
   const complete = useCallback((): void => {
     if (stored === undefined) return;
@@ -309,23 +179,8 @@ function AlreadyStarted({ gate, onDone }: SetupScreenProps): React.ReactElement 
 
   return (
     <div className="setup">
-      <h1 className="ds-screen-title">Tu punto de partida</h1>
-      <p className="ds-body ds-body--muted">
-        Ya está guardado. Desde aquí solo se añade lo que falte de la biblioteca y de la rutina
-        de partida; lo que ya existe no se toca.
-      </p>
-
-      <Card>
-        <div className="setup__row">
-          <span className="ds-body">Perfil</span>
-          <span className="ds-meta">{OWNER_NAME}</span>
-        </div>
-        <hr className="ds-hairline" />
-        <div className="setup__row">
-          <span className="ds-body">Rutina guardada</span>
-          <span className="ds-meta">{`${String(planDays)} días`}</span>
-        </div>
-      </Card>
+      <h1 className="ds-screen-title">Completar rutinas</h1>
+      <p className="ds-body ds-body--muted">Añade solo lo que falta. Tus rutinas guardadas no se cambian.</p>
 
       {written === null ? null : written.length === 0 ? (
         <Banner tone="info" title="Ya estaba todo." text="No se ha escrito nada nuevo." />
@@ -339,7 +194,7 @@ function AlreadyStarted({ gate, onDone }: SetupScreenProps): React.ReactElement 
         {busy ? 'Completando…' : 'Completar lo que falte'}
       </PrimaryAction>
       <TextButton align="start" onClick={onDone}>
-        Volver a Inicio
+        Volver a Hoy
       </TextButton>
     </div>
   );

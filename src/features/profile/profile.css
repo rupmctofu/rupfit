@@ -24,42 +24,33 @@
   padding-bottom: var(--space-8);
 }
 
-/* ---------------------------------------------------------------- the groups (T9) */
-
-/*
- * One chapter of the screen. Its heading is the name and its blocks follow it at the
- * screen's own rhythm — no box, no rule and no ground of its own, because a chapter is a
- * reading boundary, not a surface.
- */
+/* Closed groups keep unrelated tools out of the training path. */
 .profile__group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
   min-width: 0;
+  border: var(--layout-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
 }
 
-/* 28 px between two chapters, on top of the 16 px above: enough that the eye reads three
-   parts of a screen instead of one long list of cards. */
-.profile__group + .profile__group {
-  margin-top: var(--space-3);
-}
-
-/*
- * The group's name. `--text-card-title` (20 px) is the token T2 defined for exactly this
- * role — a block named without competing with the screen title (34 px) above it or with
- * the owner's name (26 px) inside the first group. The system's section label stays what
- * it was: 13 px, uppercase, muted, for the sections *inside* Sistema, so the hierarchy is
- * chapter → section → row and never two headings of the same weight.
- */
-.profile__group-title {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--text-card-title);
-  line-height: var(--leading-card-title);
-  letter-spacing: var(--tracking-card-title);
+.profile__group-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--target-min);
+  padding: var(--space-3);
   font-weight: var(--weight-semibold);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
+  cursor: pointer;
+  list-style: none;
+}
+
+.profile__group-trigger::-webkit-details-marker { display: none; }
+.profile__group[open] > summary svg { transform: rotate(180deg); }
+.profile__group-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
+  min-width: 0;
 }
 
 /* One block of a group: a label and what it names, or a card and the sentences it cannot

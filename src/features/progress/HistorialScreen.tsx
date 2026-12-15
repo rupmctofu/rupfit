@@ -1,25 +1,4 @@
-/**
- * Historial — the session list and the read-out of one session.
- *
- * It is a view of the Progreso tab, not a fifth tab: `#/progreso/historial` (see
- * `navigation.ts`) and an on-screen `‹ Historial` control, because standalone iOS has
- * no browser back button (§8). The tab is titled `Historial` (T7), so this list answers to
- * the name of what it holds — `Todas las sesiones` — and its read-out is exported: the
- * tab's `Sesiones` panel opens the same component instead of a second copy of it.
- *
- * The read-out is the Resumen screen's read-out: the same `summarise` of
- * `src/core/session/model.ts`, reached through `summary.ts`, so a session cannot say
- * one volume here and another there. What this file adds is only what the list needs:
- * the weekday and the month group, which come from the stored `scheduledDate`.
- *
- * Two ways out of a list row lead further in: the session read-out (`‹ Historial`) and
- * the exercise detail (`#/progreso/ejercicio/<key>`, the `Por ejercicio` card and the
- * per-exercise rows of a session). The exercise key is the one the aggregations use —
- * the id, or the snapshot name when the library row is gone (I-4).
- *
- * States: the list (`historial`), the empty list (`historial-empty`) and one open
- * session. A row opens only from stored data: no number on this screen is invented.
- */
+/** The primary history list, the detailed legacy route, and their shared session readout. */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
@@ -123,9 +102,11 @@ export interface HistorialScreenProps {
   /** The sessions the tab read, newest first. */
   readonly sessions: readonly WorkoutSession[];
   readonly onBack: () => void;
+  /** Optional secondary sections render only on the main history list. */
+  readonly overviewExtras?: React.ReactNode;
   /** `#/progreso/ejercicio/<key>`: the drill-down of one exercise. */
   readonly onOpenExercise: (key: string) => void;
-  /** `#/entrenar`: the one action that fills an empty history. */
+  /** Opens Hoy to start the first workout. */
   readonly onStartTraining: () => void;
   /**
    * Removes a stored session for good (odd/tasks/delete-session.md). `undefined` keeps the
@@ -198,6 +179,7 @@ export function HistorialScreen({
   onOpenExercise,
   onStartTraining,
   onDeleteSession,
+  overviewExtras,
 }: HistorialScreenProps): React.ReactElement {
   const rows = useMemo(() => historySessions(sessions), [sessions]);
   const usages = useMemo(() => exerciseUsages(sessions), [sessions]);
@@ -315,32 +297,30 @@ export function HistorialScreen({
     );
   }
 
-  if (rows.length === 0 && ghosts.length === 0) {
+  const overview = overviewExtras !== undefined;
+  const header = overview
+    ? <h1 className="ds-screen-title">Historial</h1>
+    : <DrilldownHeader title="Todas las sesiones" backLabel="Historial" onBack={onBack} />;
+
+  if (rows.length === 0 && (overview || ghosts.length === 0)) {
     return (
       <div className="progress">
-        <DrilldownHeader title="Todas las sesiones" backLabel="Historial" onBack={onBack} />
-        <EmptyState tone="primary" action={{ label: 'Empezar entrenamiento', onClick: onStartTraining }}>
-          Todavía no hay sesiones. Cuando termines la primera, aparecerá aquí con su recomendación y
-          sus series.
+        {header}
+        <EmptyState tone="primary" action={{ label: 'Ir a Hoy', onClick: onStartTraining }}>
+          Aún no has registrado ningún entreno.
         </EmptyState>
-        <Card padding="dense">
-          <div className="ds-row">
-            <span className="ds-section-label">Resumen semanal</span>
-            <Chip>sin datos</Chip>
-          </div>
-          <div className="ds-hairline" />
-          <p className="ds-caption">
-            Sin sesiones no hay volumen ni adherencia que mostrar. No se dibuja una línea plana.
-          </p>
-        </Card>
+        {overview && ghosts.length > 0 ? (
+          <a className="ds-text-button" href="#/progreso/historial">Ver sesiones sin series</a>
+        ) : null}
+        {overviewExtras}
       </div>
     );
   }
 
   return (
     <div className="progress">
-      <DrilldownHeader title="Todas las sesiones" backLabel="Historial" onBack={onBack} />
-      {ghosts.length === 0 ? null : (
+      {header}
+      {overview || ghosts.length === 0 ? null : (
         <div className="progress__group">
           <SectionLabel>Sin series registradas</SectionLabel>
           <Card padding="list">
@@ -375,46 +355,58 @@ export function HistorialScreen({
             {group.sessions.map((session) => {
               const summary = summaries.get(session.id);
               if (summary === undefined) return null;
-              return deleteControl(
-                session,
-                'row',
+              const row = (
                 <SessionRow
                   session={session}
                   summary={summary}
                   onSelect={() => setOpenId(session.id)}
-                  selectLabel={`Abrir la sesión del ${formatLongDayMonth(session.scheduledDate)}`}
-                  dense
-                />,
+                  selectLabel={`Abrir la sesión de ${session.dayNameSnapshot}, ${formatLongDayMonth(session.scheduledDate)}`}
+                  dense={!overview}
+                />
               );
+              return overview
+                ? <div className="progress__session-item" key={session.id}>{row}</div>
+                : deleteControl(session, 'row', row);
             })}
           </Card>
         </div>
       ))}
-      {/* The artboard's session totals, from the stored rows only: a session without
-          `startedAt`/`endedAt` adds nothing instead of a guessed duration. */}
-      <Card padding="dense">
-        <div className="ds-row">
-          <span className="ds-meta">Sesiones registradas</span>
-          <span className="ds-body">{String(rows.length)}</span>
-        </div>
-        <div className="ds-hairline" />
-        <div className="ds-row">
-          <span className="ds-meta">Duración acumulada</span>
-          {totals.withDuration === 0 ? (
-            <span className="ds-caption">sin duración registrada</span>
-          ) : (
-            <span className="ds-body">{formatHoursMinutes(totals.durationMs)}</span>
-          )}
-        </div>
-        {totals.withDuration === 0 || totals.withDuration === rows.length ? null : (
-          <p className="ds-caption">
-            {`${String(rows.length - totals.withDuration)} ${
-              rows.length - totals.withDuration === 1 ? 'sesión sin duración' : 'sesiones sin duración'
-            } no suman.`}
-          </p>
-        )}
-      </Card>
-      <LastWeightsCard usages={usages} onOpenExercise={onOpenExercise} />
+      {overview ? (
+        <>
+          {ghosts.length > 0 ? (
+            <a className="ds-text-button" href="#/progreso/historial">Ver sesiones sin series</a>
+          ) : null}
+          {overviewExtras}
+        </>
+      ) : (
+        <>
+          {/* The artboard's session totals, from the stored rows only: a session without
+              `startedAt`/`endedAt` adds nothing instead of a guessed duration. */}
+          <Card padding="dense">
+            <div className="ds-row">
+              <span className="ds-meta">Sesiones registradas</span>
+              <span className="ds-body">{String(rows.length)}</span>
+            </div>
+            <div className="ds-hairline" />
+            <div className="ds-row">
+              <span className="ds-meta">Duración acumulada</span>
+              {totals.withDuration === 0 ? (
+                <span className="ds-caption">sin duración registrada</span>
+              ) : (
+                <span className="ds-body">{formatHoursMinutes(totals.durationMs)}</span>
+              )}
+            </div>
+            {totals.withDuration === 0 || totals.withDuration === rows.length ? null : (
+              <p className="ds-caption">
+                {`${String(rows.length - totals.withDuration)} ${
+                  rows.length - totals.withDuration === 1 ? 'sesión sin duración' : 'sesiones sin duración'
+                } no suman.`}
+              </p>
+            )}
+          </Card>
+          <LastWeightsCard usages={usages} onOpenExercise={onOpenExercise} />
+        </>
+      )}
     </div>
   );
 }

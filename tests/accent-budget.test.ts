@@ -40,9 +40,6 @@ const ALLOWED: AllowList = {
   'app/shell.css': [
     // Active state: the current tab of the tab bar (§4).
     'color: var(--color-accent);',
-    // The bar's centre is the app's one primary action, drawn as the owner's mark on a
-    // lilac disc. Same role as PrimaryAction anywhere else, different shape.
-    'background: var(--color-accent);',
   ],
   'features/home/home.css': [
     // The today marker: the single data point Inicio exists to answer ("do I train today?").
@@ -50,6 +47,14 @@ const ALLOWED: AllowList = {
     'color: var(--color-accent);',
     // The today cell's tinted surface: the same data point, readable at a glance.
     'background: var(--color-accent-muted);',
+    'color: var(--color-accent-text);',
+  ],
+  'features/home/daily-training.css': [
+    // The radio border and check confirm which routine will start.
+    'border-color: var(--color-accent-text);',
+    'background: var(--color-accent);',
+    'color: var(--color-accent-ink);',
+    // The recommendation is the only highlighted data point in the grid.
     'color: var(--color-accent-text);',
   ],
   'features/summary/summary.css': [

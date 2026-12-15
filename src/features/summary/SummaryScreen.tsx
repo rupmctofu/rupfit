@@ -1,33 +1,17 @@
-/*
- * Resumen — what the session actually was (design-system §8).
- *
- * The composition, in reading order (T10): the eyebrow and the display title, the totals of
- * the session as the protagonist (volume as a figure, the prescription against what happened,
- * the duration), the records of the day with a treatment of their own, the per-exercise
- * read-out with its sets on demand, and one `Hecho` pinned at the bottom of the sheet so the
- * read-out can grow without moving it.
- *
- * The screen is presentational: `summaryViewOf` derives every number from the stored
- * aggregate, and `SummaryEntry` owns the reads and the one write (`sessions.finish`,
- * only for a session that is still open). No `Date.now()`, no port here — and T10 added no
- * figure that `summaryViewOf` does not already return (S6): the volume, the series against
- * the prescription, the duration, the records and the `Antes: …` comparison of each record
- * are all fields of `SummaryView`, and the one count beside `Ejercicios` is the length of
- * the list under it.
+/**
+ * Workout details as actually recorded: three totals, exercises, and records on demand.
+ * SummaryEntry owns the storage reads and any pending finish; this screen only renders.
  */
-
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useState } from 'react';
 import {
   Card,
   Chip,
   DataRow,
-  EmptyState,
   ErrorBanner,
   Icon,
   Numeral,
   PrimaryAction,
   SectionLabel,
-  TextButton,
 } from '../../design-system';
 import { formatDayName } from '../home/format';
 import type { SummaryExerciseView, SummaryView } from './selectors';
@@ -95,13 +79,11 @@ export function SummaryScreen({
   topSlot,
 }: SummaryScreenProps): React.ReactElement {
   const dayName = formatDayName(view.dayName);
-  const detailsRef = useRef<HTMLDivElement>(null);
   const completed = view.status === 'completed';
   const metrics = [
-    { label: 'Duración', value: view.totals.duration ?? '—', icon: 'clock' },
-    { label: 'Series', value: view.totals.series, icon: 'dumbbell' },
-    { label: 'Volumen', value: view.totals.volume, unit: 'kg', icon: 'chart' },
-    { label: 'Récords', value: String(view.records.length), icon: 'check' },
+    { label: 'Series', value: view.totals.series },
+    { label: 'Duración', value: view.totals.duration ?? '—' },
+    { label: 'Volumen', value: view.totals.volume, unit: 'kg' },
   ] as const;
 
   return (
@@ -115,7 +97,7 @@ export function SummaryScreen({
           <span className={`summary__status${completed ? ' summary__status--completed' : ''}`}>
             <Icon name={completed ? 'check' : 'clock'} size={38} />
           </span>
-          <h1 className="ds-screen-title">{completed ? '¡Entrenamiento completado!' : view.title}</h1>
+          <h1 className="ds-screen-title">{completed ? 'Entreno completado' : view.title}</h1>
           <p className="ds-meta">{dayName} · {view.eyebrow}</p>
         </header>
 
@@ -126,7 +108,6 @@ export function SummaryScreen({
             <div className="summary__metric" key={metric.label}>
               <dt className="ds-caption">{metric.label}</dt>
               <dd>
-                <Icon name={metric.icon} size={21} />
                 <Numeral value={metric.value} unit={'unit' in metric ? metric.unit : undefined} size="metric-small" />
               </dd>
             </div>
@@ -139,8 +120,8 @@ export function SummaryScreen({
             (`Antes: 90 kg`, from `previousBest`) as the caption. No percentage, no delta
             against another session, no invented "mejora". */}
         {view.records.length === 0 ? null : (
-          <div className="summary__group">
-            <SectionLabel>Récords de la sesión</SectionLabel>
+          <details className="summary__records">
+            <summary className="ds-caption">{view.records.length === 1 ? '1 récord' : `${view.records.length} récords`}</summary>
             <Card padding="list">
               {view.records.map((record, index) => (
                 <Fragment key={record.line}>
@@ -162,18 +143,10 @@ export function SummaryScreen({
                 </Fragment>
               ))}
             </Card>
-          </div>
+          </details>
         )}
 
-        {/* A session without a mark is normal, so the sentence is reassurance and not a
-            missing feature: no box, no action, nothing to fix. */}
-        {view.noRecords === null ? null : (
-          <EmptyState bare className="summary__no-records">
-            {view.noRecords}
-          </EmptyState>
-        )}
-
-        <div className="summary__group" ref={detailsRef} tabIndex={-1}>
+        <div className="summary__group">
           <div className="summary__group-head">
             <SectionLabel>Ejercicios</SectionLabel>
             <span className="ds-caption">{exerciseCountLabel(view.exercises.length)}</span>
@@ -189,18 +162,7 @@ export function SummaryScreen({
       {/* The one action of the sheet stays where the thumb is, whatever the length of
           the read-out above it. */}
       <div className="summary__bar">
-        <PrimaryAction
-          disabled={busy}
-          onClick={() => {
-            detailsRef.current?.focus({ preventScroll: true });
-            detailsRef.current?.scrollIntoView({ block: 'start' });
-          }}
-        >
-          Ver detalle
-        </PrimaryAction>
-        <TextButton onClick={onDone} disabled={busy} className="summary__done">
-          Volver al inicio
-        </TextButton>
+        <PrimaryAction disabled={busy} onClick={onDone}>Volver a Inicio</PrimaryAction>
       </div>
     </div>
   );

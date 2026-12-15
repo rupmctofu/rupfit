@@ -1,59 +1,4 @@
-/**
- * Progreso — the tab, and the two views inside it.
- *
- * Three decisions hold this screen together:
- *
- * 1. **Every number is derived.** The charts, the records and the weekly volume are
- *    computed in `aggregates.ts` from the sessions and measurements the storage port
- *    returned; nothing is stored, cached or made up (`docs/data-model.md` §8, I-6). The
- *    four reads of the tab are the only I/O it performs: the recent sessions, the
- *    measurements, the profile and the exercise library — the last one only to name the
- *    muscle group and the equipment of an exercise that still exists.
- * 2. **The clock is the provider's.** `now` arrives once, from `clock.now()`, and is
- *    handed to the pure functions with every row. No component below reads
- *    `Date.now()`; the tab is a static image of the data, so it has no ticking state.
- * 3. **A gap is a gap.** A week without training gets no bar value it did not earn and
- *    no line; a day without a weigh-in is a missing point, not an interpolated one.
- *    Where `LineChart` cannot express the hole (its `values` is a `readonly number[]`),
- *    the honest rendering is chosen — no line, explicit points — and the caption says
- *    why. See the report for the component limitation this does not fix.
- *
- * T7 of the redesign gives the tab its reading order and the three-way segmented control
- * under the title — `Evolución`, `Sesiones`, `PRs` — each panel a question the aggregates
- * already answer:
- *
- * - **Evolución** leads with the current week's volume (`weeklyVolume.lastVolumeKg`) over
- *   the twelve buckets of the same aggregate, then the body weight: the latest weigh-in,
- *   the chart of `#/progreso/peso` (one implementation, `WeightChart`) and the way into the
- *   existing entry form.
- * - **Sesiones** is a screenful of compact rows — date, workout, sets, volume — read out
- *   with the same `sessionSummary` the Historial drill-down uses, and the way into
- *   `#/progreso/historial`, which keeps the month groups, the totals and the deletion.
- * - **PRs** gives `personalRecords` a treatment of its own: the heaviest mark as the
- *   protagonist, then one row per record, each opening the exercise detail.
- *
- * No panel invents a figure: a week without volume is the 0 kg the aggregate wrote, a
- * missing weigh-in is a sentence and never a curve, and a single point is said in words
- * instead of being drawn as a trend.
- *
- * ## The drill-downs
- *
- * Three views live inside the tab and are read from the hash (`navigation.ts`):
- * `#/progreso/historial`, `#/progreso/peso` and `#/progreso/ejercicio/<exerciseKey>`.
- * The last one is the reference artboard's exercise detail (`ExerciseDetailScreen`);
- * it is reached from the `Por ejercicio` list, the Récords row and the Historial rows,
- * so a stored name that is trained is never a dead end.
- *
- * ## The one boundary this file crosses, and why
- *
- * `src/app/App.tsx` renders `<ProgressScreen />` with no props, and this task may not
- * edit `src/app`. The composition root's container (`src/app/providers.tsx`) is
- * therefore read here, in one place, by `ConnectedProgressTab`. The moment the shell
- * passes `storage` and `clock` the way it already does for the session sheet
- * (`<ProgressScreen storage={storage} clock={clock} />`), that component and the import
- * go away; the props path below is already the real one.
- */
-
+/** Historial opens on logged workouts. Analytics, weight and activity are secondary. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Card,
@@ -61,7 +6,6 @@ import {
   Chip,
   DataRow,
   DataStrip,
-  EmptyState,
   ErrorBanner,
   Icon,
   LineChart,
@@ -108,10 +52,9 @@ import {
   formatWeight,
 } from './format';
 import { ExerciseDetailScreen } from './ExerciseDetailScreen';
-import { HistorialScreen, SessionReadOut, SessionRow } from './HistorialScreen';
+import { HistorialScreen } from './HistorialScreen';
 import { deleteStoredSession } from './deleteFlow';
 import { useProgressView } from './navigation';
-import { historySessions, sessionSummary } from './summary';
 import { LastWeighInTile, WeightChart, WeightScreen } from './WeightScreen';
 import type { WeightDraft, WeightSaveOutcome } from './weightEntry';
 import { createMeasurementId, saveWeightEntry } from './weightSave';
@@ -126,13 +69,11 @@ export interface ProgressClock {
 /** A cap, not a window: twelve weeks and the all-time records need far fewer rows. */
 const HISTORY_LIMIT = 500;
 
-/** The three panels of the tab, in the order the segment control draws them. */
-type Panel = 'evolucion' | 'sesiones' | 'prs';
+type Panel = 'evolucion' | 'prs';
 
 const PANELS: readonly { readonly value: Panel; readonly label: string }[] = [
   { value: 'evolucion', label: 'Evolución' },
-  { value: 'sesiones', label: 'Sesiones' },
-  { value: 'prs', label: 'PRs' },
+  { value: 'prs', label: 'Récords' },
 ];
 
 /* ------------------------------------------------------------------ the port */
@@ -175,7 +116,7 @@ type LoadState =
   | ({ readonly status: 'ready' } & ProgressFacts)
   | { readonly status: 'error'; readonly message: string };
 
-const READ_ERROR = 'No se pudo leer lo que hay guardado. Sigue en tu teléfono: reintenta.';
+const READ_ERROR = 'No se pudo abrir el historial. Inténtalo otra vez.';
 
 function ProgressTab({
   storage,
@@ -238,7 +179,7 @@ function ProgressTab({
     [storage],
   );
   const startTraining = useCallback(() => {
-    window.location.hash = '#/entrenar';
+    window.location.hash = '#/inicio';
   }, []);
 
   /**
@@ -345,78 +286,59 @@ function ProgressTab({
     );
   }
 
-  // Nothing trained and nothing weighed: the screen says what is missing and offers the
-  // one action that fills it, instead of three panels of zeros under a segment control.
-  const nothingYet = !state.sessions.some(isRecordedSession) && weight.last === null;
-
   return (
-    <div className="progress">
-      <header className="progress__top">
-        <h1 className="ds-screen-title">Historial</h1>
-        <Segmented
-          label="Vista del historial"
-          options={PANELS}
-          value={panel}
-          onChange={setPanel}
-        />
-      </header>
-
-      {nothingYet ? (
-        <>
-          <EmptyState
-            tone="primary"
-            action={{ label: 'Empezar entrenamiento', onClick: startTraining }}
-          >
-            Sin datos todavía. Registra una sesión y aquí aparecerán la evolución del volumen,
-            los récords y el peso corporal.
-          </EmptyState>
-          {/* One way in that the empty state cannot offer: the first weigh-in, which is not
-              a workout. */}
-          <Card padding="list">
-            <DataRow
-              icon="scale"
-              title="Peso corporal"
-              subtitle="Añadir el primer pesaje"
-              onSelect={() => navigation.navigate('peso')}
-              selectLabel="Abrir el peso corporal"
-            />
-          </Card>
-        </>
-      ) : (
-        <>
-          {panel === 'evolucion' ? (
-            <Evolution
-              sessions={state.sessions}
-              weight={weight}
-              goal={goal}
-              now={state.now}
-              onOpenWeight={() => navigation.navigate('peso')}
-              onOpenRecords={() => setPanel('prs')}
-              onOpenExercise={navigation.openExercise}
-            />
-          ) : null}
-          {panel === 'sesiones' ? (
-            <SessionsPanel
-              sessions={state.sessions}
-              onOpenExercise={navigation.openExercise}
-              onOpenHistorial={() => navigation.navigate('historial')}
-            />
-          ) : null}
-          {panel === 'prs' ? (
-            <RecordsPanel sessions={state.sessions} onOpenExercise={navigation.openExercise} />
-          ) : null}
-        </>
-      )}
-
-      {/* T9 (S12): the activities and their bin, moved — not deleted — from Inicio. */}
-      <ActivitySection
-        view={activity}
-        onRecordFootball={capture.save}
-        recording={capture.busy}
-        footballNotice={capture.notice}
-        deletion={deletion}
-      />
-    </div>
+    <HistorialScreen
+      sessions={state.sessions}
+      onBack={navigation.back}
+      onOpenExercise={navigation.openExercise}
+      onStartTraining={startTraining}
+      onDeleteSession={deleteSession}
+      overviewExtras={
+        <div className="progress__extras">
+          <details className="progress__more">
+            <summary><span>Progreso y peso</span><Icon name="chevronDown" size={18} /></summary>
+            <div className="progress__more-body">
+              <Segmented
+                label="Vista del progreso"
+                options={PANELS}
+                value={panel}
+                onChange={setPanel}
+              />
+              {panel === 'evolucion' ? (
+                <Evolution
+                  sessions={state.sessions}
+                  weight={weight}
+                  goal={goal}
+                  now={state.now}
+                  onOpenWeight={() => navigation.navigate('peso')}
+                  onOpenRecords={() => setPanel('prs')}
+                  onOpenExercise={navigation.openExercise}
+                />
+              ) : (
+                <RecordsPanel sessions={state.sessions} onOpenExercise={navigation.openExercise} />
+              )}
+              {state.sessions.length > 0 ? (
+                <TextButton align="start" onClick={() => navigation.navigate('historial')}>
+                  Historial detallado
+                </TextButton>
+              ) : null}
+            </div>
+          </details>
+          <details className="progress__more">
+            <summary><span>Fútbol y otras actividades</span><Icon name="chevronDown" size={18} /></summary>
+            <div className="progress__more-body">
+              <ActivitySection
+                view={activity}
+                onRecordFootball={capture.save}
+                recording={capture.busy}
+                footballNotice={capture.notice}
+                deletion={deletion}
+              />
+            </div>
+          </details>
+        </div>
+      }
+    />
   );
 }
 
@@ -647,106 +569,6 @@ function WeightCard({ series, goal, onOpenWeight }: WeightCardProps): React.Reac
 /* --------------------------------------------------------------- the sessions */
 
 /** A screenful of compact session rows; the complete list keeps its own drill-down. */
-const RECENT_SESSIONS = 8;
-
-interface SessionsPanelProps {
-  readonly sessions: readonly WorkoutSession[];
-  readonly onOpenExercise: (key: string) => void;
-  /** `#/progreso/historial`: the complete list, its totals and the bin. */
-  readonly onOpenHistorial: () => void;
-}
-
-/**
- * `Sesiones` — date, workout, sets and volume of the sessions that happened.
- *
- * The rows are a screenful of the same `historySessions` the complete list uses, read out
- * with the same `sessionSummary`, so a row here and the same row there cannot disagree. A tap
- * opens the session read-out in place (`SessionReadOut`, the component behind the Historial
- * drill-down); the card under the rows is the way into `#/progreso/historial`, where the month
- * groups, the totals, the per-exercise loads and the deletion live.
- */
-function SessionsPanel({
-  sessions,
-  onOpenExercise,
-  onOpenHistorial,
-}: SessionsPanelProps): React.ReactElement {
-  const rows = useMemo(() => historySessions(sessions), [sessions]);
-  const summaries = useMemo(
-    () => new Map(rows.map((row) => [row.id, sessionSummary(row)] as const)),
-    [rows],
-  );
-  const [openId, setOpenId] = useState<string | null>(null);
-
-  const open = openId === null ? undefined : rows.find((row) => row.id === openId);
-  if (open !== undefined) {
-    return (
-      <SessionReadOut
-        session={open}
-        all={rows}
-        onBack={() => setOpenId(null)}
-        backLabel="Sesiones"
-        onOpenExercise={onOpenExercise}
-      />
-    );
-  }
-
-  const recent = rows.slice(0, RECENT_SESSIONS);
-
-  return (
-    <div className="progress__panel">
-      <div className="progress__group">
-        <div className="progress__group-head">
-          <SectionLabel>Sesiones</SectionLabel>
-          <span className="ds-caption">
-            {rows.length === 0
-              ? 'sin datos'
-              : `${String(rows.length)} ${rows.length === 1 ? 'registrada' : 'registradas'}`}
-          </span>
-        </div>
-        {rows.length === 0 ? (
-          <Card padding="dense">
-            <p className="ds-caption">
-              Todavía no hay sesiones registradas. La primera aparecerá aquí con su volumen y sus
-              series.
-            </p>
-          </Card>
-        ) : (
-          <Card padding="list">
-            {recent.map((session) => {
-              const summary = summaries.get(session.id);
-              if (summary === undefined) return null;
-              return (
-                <SessionRow
-                  key={session.id}
-                  session={session}
-                  summary={summary}
-                  onSelect={() => setOpenId(session.id)}
-                  selectLabel={`Abrir la sesión del ${formatLongDayMonth(session.scheduledDate)}`}
-                />
-              );
-            })}
-          </Card>
-        )}
-        {rows.length <= RECENT_SESSIONS ? null : (
-          <p className="ds-caption">
-            {`Se muestran las ${String(RECENT_SESSIONS)} más recientes de ${String(rows.length)}.`}
-          </p>
-        )}
-      </div>
-
-      <Card padding="list">
-        <DataRow
-          icon="calendar"
-          title="Historial completo"
-          subtitle="Por meses, con los totales y el borrado de una sesión"
-          onSelect={onOpenHistorial}
-          selectLabel="Abrir el historial completo"
-        />
-      </Card>
-    </div>
-  );
-}
-
 /* ----------------------------------------------------------------- the PRs */
 
 interface RecordsPanelProps {
@@ -919,7 +741,7 @@ export function ActivitySection({
       )}
 
       {view.empty ? (
-        <p className="ds-meta">Todavía no hay actividad registrada. Esto no impide entrenar.</p>
+        <p className="ds-meta">Sin actividades registradas.</p>
       ) : null}
     </section>
   );

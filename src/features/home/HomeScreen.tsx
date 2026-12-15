@@ -44,7 +44,7 @@ import type { StoragePort, WeekRecord } from '../../storage';
 import type { MatchKind } from '../../core/engine/week-plan';
 import { useAppServices } from '../../app/providers';
 import type { Clock } from '../session/controller';
-import { useStartSession, type StartNotice } from '../session/startSession';
+import type { StartNotice } from '../session/startSession';
 import { summaryHash } from '../summary/route';
 import { reportedMatchOf, weekFixtureOf, type WeekFixture } from '../week/week';
 import {
@@ -57,6 +57,7 @@ import {
   type ChooseDayOption,
 } from './agenda';
 import { DemoHome } from './DemoHome';
+import { DailyTraining } from './DailyTraining';
 import { useFootballCapture } from './football';
 import { formatExerciseCount } from './format';
 import { demoFlagOf, useLocationKey } from './useHash';
@@ -753,11 +754,9 @@ export function HomeScreenWithPort({
   storage,
   clock,
   evidence = NO_EVIDENCE,
-  onNavigate,
 }: HomeScreenWithPortProps): React.ReactElement {
   const [boot, setBoot] = useState<Boot>({ phase: 'loading', input: null });
   const [attempt, setAttempt] = useState(0);
-  const start = useStartSession({ storage, clock, onNavigate });
 
   // One counter serves the retry, the re-read after a write and the re-read after a
   // removal. It is a read, not a navigation: whatever was written must leave the owner on
@@ -813,39 +812,27 @@ export function HomeScreenWithPort({
     );
   }
 
-  // The week is derived from the same view the body draws (T4, T6): one answer for the rows
-  // and for the card above them. Nothing here needs a second pass over the input, so the
-  // body is drawn from this render — the placement closure that needed one is gone (S4).
-  const view = homeViewOf(boot.input);
-
+  const week = agendaWeekViewOf(boot.input, homeViewOf(boot.input));
   return (
-    <HomeBody
-      view={view}
-      agendaWeek={agendaWeekViewOf(boot.input, view)}
-      matchReported={matchReportedOf(boot.input)}
-      fixture={weekFixtureOf(boot.input.week)}
-      onStart={start.start}
-      onRetryStart={start.retry}
-      starting={start.busy}
-      startNotice={start.notice}
-      onReportMatch={report.save}
-      reporting={report.busy}
-      reportNotice={report.notice}
-      onChooseFixture={chooseFixture}
-      {...(onNavigate === undefined ? {} : { onNavigate })}
-    />
+    <div className="home">
+      <a className="daily-training__manage" href="#/perfil">Volver a Ajustes</a>
+      <h1 className="ds-screen-title">Plan semanal y fútbol</h1>
+      {report.notice === null ? null : <p className="ds-body" role="status">{report.notice}</p>}
+      {week === null ? <p className="ds-meta">Todavía no hay rutinas para esta semana.</p> : (
+        <AgendaWeek
+          week={week}
+          matchReported={matchReportedOf(boot.input)}
+          fixture={weekFixtureOf(boot.input.week)}
+          onReportMatch={report.save}
+          reporting={report.busy}
+          onChooseFixture={chooseFixture}
+        />
+      )}
+    </div>
   );
 }
 
-/**
- * The T5 entry for `#/inicio`.
- *
- * The shell owns `#/resumen/<id>` (`routes.tsx` `isSummaryRoute` + `summaryTargetOf`), so
- * the only review surface left here is Inicio's own demo. The summary branch that lived
- * here until T5's follow-up was unreachable the moment the route table learned `resumen`:
- * every hash it could match was already intercepted by the shell.
- */
-export function HomeScreen(): React.ReactElement {
+export function HomeScreen({ agenda = false }: { readonly agenda?: boolean } = {}): React.ReactElement {
   const { storage, clock } = useAppServices();
   // The shell re-renders on a route change, not on a sub-route change, so the demo
   // surface this screen owns listens to the location itself.
@@ -855,5 +842,6 @@ export function HomeScreen(): React.ReactElement {
     return <DemoHome />;
   }
 
-  return <HomeScreenWithPort storage={storage} clock={clock} />;
+  if (agenda) return <HomeScreenWithPort storage={storage} clock={clock} />;
+  return <DailyTraining />;
 }

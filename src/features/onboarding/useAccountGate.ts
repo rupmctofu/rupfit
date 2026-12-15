@@ -13,8 +13,7 @@
  *   Si el trozo no se puede cargar, o el proveedor no contesta en `ACCOUNT_ANSWER_BUDGET_MS`,
  *   la puerta se abre: esperar para siempre es la única forma de bloquear el entrenamiento
  *   que esta tarea no puede permitirse (S4).
- * - **`dismiss` es de esta sesión.** Vive en el estado del shell, no en el almacenamiento:
- *   se recuerda hasta cerrar la app y no se escribe nada por negarse (L2).
+ * - Una decisión explícita de entrenar sin cuenta se recuerda en el dispositivo.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,19 +36,28 @@ export interface AccountGate {
   readonly auth: AuthPort | null;
   /** Lo que exige una contraseña; la copia de la entrada lo dice con este número. */
   readonly passwordMinLength: number | null;
-  /** «Seguir sin cuenta»: no se vuelve a preguntar hasta el próximo arranque. */
+  /** «Seguir sin cuenta»: el dispositivo no vuelve a pedirlo. */
   readonly dismiss: () => void;
 }
 
 /** Fuera de las rutas del tab no se pregunta: la sesión y la galería tienen lo suyo. */
 const OFF_ROUTE: AccountOffer = { kind: 'open', reason: 'offRoute' };
+const LOCAL_TRAINING_KEY = 'rupfit:local-training';
+
+function prefersLocalTraining(): boolean {
+  try {
+    return window.localStorage.getItem(LOCAL_TRAINING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export function useAccountGate(enabled: boolean): AccountGate {
   // La configuración es un valor del build: se lee una vez por arranque.
   const configured = useMemo(() => cloudConfig() !== null, []);
   const [account, setAccount] = useState<AccountSession | null>(null);
   const [unavailable, setUnavailable] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(prefersLocalTraining);
   const [auth, setAuth] = useState<AuthPort | null>(null);
   const [passwordMinLength, setPasswordMinLength] = useState<number | null>(null);
   // La entrada se pasa una vez por arranque y no vuelve: cerrar sesión en Perfil no
@@ -108,6 +116,11 @@ export function useAccountGate(enabled: boolean): AccountGate {
   const dismiss = useCallback(() => {
     passed.current = true;
     setDismissed(true);
+    try {
+      window.localStorage.setItem(LOCAL_TRAINING_KEY, '1');
+    } catch {
+      // Private or restricted storage still allows training for this visit.
+    }
   }, []);
 
   const offer: AccountOffer = enabled

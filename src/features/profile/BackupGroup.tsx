@@ -39,6 +39,7 @@ import type { ExportControl } from './useBackupExport';
 type Mode = 'restore' | 'merge';
 
 export interface BackupGroupProps {
+  readonly showLabel?: boolean | undefined;
   readonly storage: StoragePort;
   readonly exportControl: ExportControl;
   /** Re-reads the screen after an import replaced or added rows. */
@@ -58,6 +59,7 @@ export function BackupGroup({
   exportControl,
   onChanged,
   importAnchor,
+  showLabel = true,
 }: BackupGroupProps): React.ReactElement {
   const [document, setDocument] = useState<{ document: BackupDocument; json: string } | null>(null);
   const [problem, setProblem] = useState<ImportProblem | null>(null);
@@ -138,7 +140,7 @@ export function BackupGroup({
 
   return (
     <section className="profile__section">
-      <SectionLabel>Copia de seguridad</SectionLabel>
+      {showLabel ? <SectionLabel>Copia de seguridad</SectionLabel> : null}
 
       <Card>
         {/* Exporting is infrequent and Perfil has no primary action to protect: a filled
@@ -154,9 +156,7 @@ export function BackupGroup({
         <p className="ds-meta" aria-live="polite">
           {exportControl.view.kind === 'working'
             ? 'Preparando la copia…'
-            : result === null
-              ? 'Un archivo JSON con todo: perfil, rutina, sesiones, pesos y actividades.'
-              : exportMessage(result)}
+            : result === null ? null : exportMessage(result)}
         </p>
 
         {retryRoute === null ? null : (
