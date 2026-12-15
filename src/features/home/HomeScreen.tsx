@@ -17,10 +17,8 @@
  *    into the day sheet, the drag into another day, the match's fixture sheet and its
  *    report.
  *
- * What did *not* change is the point of the task: no behaviour, no data source, no stored
- * shape. `homeViewOf` still decides everything, the screen still renders, and the primary
- * action is still the same `onStart` the row used to call — it simply moved up, into the
- * card the owner reads first.
+ * The card exposes the day's suggestion and the other routines without changing the plan.
+ * The choices all use the same start path, and a session already underway takes priority.
  *
  * Two rules the file keeps:
  *
@@ -40,7 +38,6 @@ import {
   Icon,
   Numeral,
   PrimaryAction,
-  TextButton,
   type IconName,
 } from '../../design-system';
 import type { StoragePort, WeekRecord } from '../../storage';
@@ -52,8 +49,8 @@ import { summaryHash } from '../summary/route';
 import { reportedMatchOf, weekFixtureOf, type WeekFixture } from '../week/week';
 import {
   AgendaWeek,
-  CHOOSE_TRIGGER_LABEL,
-  ChooseDaySheet,
+  CHOOSE_WORKOUT_TITLE,
+  ChooseDayList,
   agendaWeekViewOf,
   chooseOptionsOf,
   type AgendaWeekView,
@@ -245,6 +242,7 @@ export interface HomeProps {
    * a screen with no agenda hands nothing, so the rotation decides.
    */
   readonly onStart: (planDayId?: string | null) => void;
+  readonly onRetryStart?: () => void;
   /** True while the write is in flight: the action is disabled and says so (S3). */
   readonly starting?: boolean | undefined;
   readonly startNotice?: StartNotice | null | undefined;
@@ -414,7 +412,7 @@ function HomeToday({
   action,
   onStart,
   onNavigate,
-  onChoose,
+  choices,
   starting,
 }: {
   readonly hero: TodayHero;
@@ -422,15 +420,22 @@ function HomeToday({
   readonly action: HomeActionView | null;
   readonly onStart: (planDayId?: string | null) => void;
   readonly onNavigate: (href: string) => void;
-  /** Opens the list of the plan's days. Only drawn while the card can offer it. */
-  readonly onChoose: () => void;
+  /** Available workouts when no existing session takes priority. */
+  readonly choices: readonly ChooseDayOption[];
   readonly starting: boolean;
 }): React.ReactElement {
+  const alternatives = choices.filter(
+    (day) => !(action?.kind === 'start' && day.planDayId === hero.planDayId),
+  );
   return (
-    <Card className="home-today" label="Tu entreno de hoy">
+    <Card className="home-today" label={choices.length > 0 ? CHOOSE_WORKOUT_TITLE : 'Tu entreno de hoy'}>
+      {choices.length > 0 ? <h2 className="ds-card-title">{CHOOSE_WORKOUT_TITLE}</h2> : null}
       <div className="home-today__top">
         <div className="home-today__copy">
           <p className="ds-section-label home-today__eyebrow">{hero.eyebrow}</p>
+          {choices.length > 0 && action?.kind === 'start' ? (
+            <p className="ds-meta">Sugerido por tu plan</p>
+          ) : null}
           <h2 className="ds-card-title ds-card-title--large home-today__title">{hero.title}</h2>
           {hero.exercises === null || hero.sets === null ? null : (
             <p className="ds-meta">
@@ -472,14 +477,11 @@ function HomeToday({
         starting={starting}
       />
 
-      {/* S1: the week proposes a day and the owner decides. The offer is quiet — the card
-          keeps its one filled control for the day it names (§7.1). */}
-      {hero.canChoose ? (
-        <div className="home-today__choose">
-          <TextButton onClick={onChoose}>{CHOOSE_TRIGGER_LABEL}</TextButton>
-        </div>
-      ) : null}
       {hero.note === null ? null : <p className="ds-meta home-today__note">{hero.note}</p>}
+      {alternatives.length > 0 && action?.kind === 'start' ? (
+        <p className="ds-section-label">O elige otro entreno</p>
+      ) : null}
+      <ChooseDayList days={alternatives} onChoose={onStart} starting={starting} />
     </Card>
   );
 }
@@ -552,6 +554,7 @@ export function HomeBody({
   matchReported = false,
   fixture = null,
   onStart,
+  onRetryStart = onStart,
   onNavigate = navigateTo,
   starting = false,
   startNotice = null,
@@ -575,13 +578,13 @@ export function HomeBody({
   // and outside this task's edit surface; it stays reachable, which is a known gap, not a
   // silent one.
   const [sheetOpen, setSheetOpen] = useState(false);
-  // S1 of `odd/tasks/choose-today-workout.md`: the list of the plan's days, open or not.
-  const [chooseOpen, setChooseOpen] = useState(false);
-  const background = sheetOpen || chooseOpen ? MODAL_BACKGROUND : {};
+  const background = sheetOpen ? MODAL_BACKGROUND : {};
   // The offer is read from the same week the card is read from, so the list cannot name a
   // day the card would not.
   const chooseDays: readonly ChooseDayOption[] =
-    agendaWeek === null ? [] : chooseOptionsOf(agendaWeek.agenda);
+    agendaWeek === null || !hero.canChoose || view.action?.kind === 'resume' || view.action?.kind === 'summary'
+      ? []
+      : chooseOptionsOf(agendaWeek.agenda);
   const artwork = dayArtworkOf(
     view.agenda?.agenda.days.find((day) => day.today)?.planDay ?? null,
   );
@@ -601,7 +604,7 @@ export function HomeBody({
   // keeps its meaning for the rows, which have no session of their own to offer).
   const canStart = hero.kind === 'workout';
   const heroAction: HomeActionView | null =
-    agendaWeek === null || sheetOpen || chooseOpen || view.action === null
+    agendaWeek === null || sheetOpen || view.action === null
       ? null
       : view.action.kind === 'start' && !canStart
         ? null
@@ -649,7 +652,7 @@ export function HomeBody({
           {startNotice === null ? null : startNotice.tone === 'danger' ? (
             <ErrorBanner
               message={startNotice.message}
-              {...(startNotice.retry ? { onRetry: onStart } : {})}
+              {...(startNotice.retry ? { onRetry: onRetryStart } : {})}
             />
           ) : (
             <Banner
@@ -683,26 +686,10 @@ export function HomeBody({
           action={heroAction}
           onStart={onStart}
           onNavigate={navigate}
-          onChoose={() => setChooseOpen(true)}
+          choices={chooseDays}
           starting={starting}
         />
       </div>
-
-      {/* The list the card opens, in the same place and shape as the card's own column, so
-          the sheet reads as its own surface and not as a floating layer. It starts the day
-          that was tapped through the same `start` the filled action uses. */}
-      {chooseOpen ? (
-        <div className="home__today-wrap">
-          <ChooseDaySheet
-            days={chooseDays}
-            onChoose={(planDayId) => {
-              setChooseOpen(false);
-              onStart(planDayId);
-            }}
-            onClose={() => setChooseOpen(false)}
-          />
-        </div>
-      ) : null}
 
       {progress === null ? null : (
         <div className="home__week-wrap" {...background}>
@@ -838,6 +825,7 @@ export function HomeScreenWithPort({
       matchReported={matchReportedOf(boot.input)}
       fixture={weekFixtureOf(boot.input.week)}
       onStart={start.start}
+      onRetryStart={start.retry}
       starting={start.busy}
       startNotice={start.notice}
       onReportMatch={report.save}

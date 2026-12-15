@@ -1,8 +1,8 @@
 /**
- * Elegir el entreno de hoy — the list the card opens (`odd/tasks/choose-today-workout.md`).
+ * Elegir el entreno de hoy — the list shown on Inicio (`odd/tasks/choose-today-workout.md`).
  *
  * Two halves, on purpose: the options are derived without React (`chooseOptionsOf`), so the
- * list cannot name a day the plan does not hold, and the sheet is drawn from those options,
+ * list cannot name a day the plan does not hold, and the list is drawn from those options,
  * so it cannot say a second vocabulary for the same day (S6).
  */
 
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PlanDay } from '../../storage';
 import { weekAgendaOf } from '../week/agenda';
-import { CHOOSE_SHEET_TITLE, ChooseDaySheet, chooseOptionsOf } from './agenda';
+import { ChooseDayList, chooseOptionsOf } from './agenda';
 
 /* ------------------------------------------------------------------ fixtures */
 
@@ -80,34 +80,24 @@ describe('chooseOptionsOf', () => {
   });
 });
 
-/* ------------------------------------------------------------------- the sheet */
-
-describe('ChooseDaySheet', () => {
-  it('draws a dialog with one button per day, each naming its plan day (S1)', () => {
+describe('ChooseDayList', () => {
+  it('draws one direct start button per available workout, without a dialog', () => {
     const markup = renderToStaticMarkup(
-      <ChooseDaySheet days={optionsOf()} onChoose={() => undefined} onClose={() => undefined} />,
+      <ChooseDayList days={optionsOf()} onChoose={() => undefined} starting={false} />,
     );
-
-    expect(markup).toContain(`aria-label="${CHOOSE_SHEET_TITLE}"`);
-    expect(markup).toContain('role="dialog"');
+    expect(markup).not.toContain('role="dialog"');
     expect(markup).toContain('data-plan-day-id="seed-day-leg"');
-    expect(markup).toContain('data-plan-day-id="seed-day-torso-a"');
-    expect(markup).toContain('Press banca / Empuje');
-    // The counts line is the row's own, so the sheet and the week count the same way.
+    expect(markup).toContain('aria-label="Empezar: Press banca / Empuje"');
     expect(markup).toContain('3 ejercicios · 9 series');
-    expect(markup).toContain('Cerrar');
   });
 
-  it('draws nothing to choose from when every day is empty', () => {
+  it('disables the whole list during the start and renders nothing with no choices', () => {
     const markup = renderToStaticMarkup(
-      <ChooseDaySheet
-        days={optionsOf([planDay('seed-day-leg', 'PIERNA', 0, 0)])}
-        onChoose={() => undefined}
-        onClose={() => undefined}
-      />,
+      <ChooseDayList days={optionsOf()} onChoose={() => undefined} starting />,
     );
-
-    expect(markup).not.toContain('data-plan-day-id');
-    expect(markup).toContain('No hay ningún entreno con ejercicios todavía.');
+    expect(markup.match(/disabled=""/g)).toHaveLength(optionsOf().length);
+    expect(renderToStaticMarkup(
+      <ChooseDayList days={[]} onChoose={() => undefined} starting={false} />,
+    )).toBe('');
   });
 });

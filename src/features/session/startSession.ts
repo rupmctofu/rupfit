@@ -154,6 +154,7 @@ export interface StartActionState {
   readonly busy: boolean;
   readonly notice: StartNotice | null;
   start(planDayId?: string | null): void;
+  retry(): void;
   dismiss(): void;
 }
 
@@ -210,5 +211,7 @@ export function useStartSession(deps: StartDeps): StartActionState {
 
   const dismiss = useCallback(() => setNotice(null), []);
 
-  return { busy, notice, start, dismiss };
+  const retry = useCallback(() => start(lastRequest.current), [start]);
+
+  return { busy, notice, start, retry, dismiss };
 }
