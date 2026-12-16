@@ -149,8 +149,8 @@ export function ExerciseIllustration(props: ExerciseIllustrationProps): React.Re
         }
         src={`${import.meta.env.BASE_URL}${rendered}`}
         alt={`Ilustración de ${props.label}`}
-        width={512}
-        height={512}
+        width={640}
+        height={640}
       />
     );
   }

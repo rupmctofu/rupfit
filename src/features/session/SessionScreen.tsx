@@ -1,8 +1,60 @@
 /**
- * Active workout: show the current exercise and its sets, with the next action pinned.
- * Loads, series and finish still write through the session controller. Leaving is
- * resumable; ending an incomplete workout still has a separate confirmation.
+ * The Sesión screen — the one that matters.
+ *
+ * A full-height sheet over the tab bar (design-system §8): one compact header — the workout's
+ * name, its progress and the exit control — the phase banner, the exercise on screen (its
+ * artwork, its name and its material), the paged exercise cards, the pager, and one bottom bar
+ * that changes with what the owner has to decide next — the load decision, the next set, or
+ * the end of the session. The end of the session is not a dead end: it offers the summary
+ * of the session that was just written (`#/resumen/<id>`) and, second, the way back to
+ * Inicio.
+ *
+ * The numbers are the screen (T6): the planned sets and the target reps at the rep numeral
+ * (44 px) inside the card, the load at the load numeral (60 px) right under them, and the set
+ * rows one hairline below. Everything is tabular, so a count that changes never moves the
+ * thing beside it.
+ *
+ * There is no rest timer here (S5): a confirmed set never blocks the session, never opens
+ * a countdown and never asks to be dismissed — the next set is registrable immediately.
+ * The prescribed rest of the exercise stays visible as the card's text line
+ * (`descanso 180 s`, `targetLine`), because it is information, not a gate.
+ *
+ * **Getting out** (odd/tasks/finish-session.md S2–S6) is the one control at the top of the
+ * screen, and it says both things it can do: `Salir y seguir luego` leaves the session open
+ * and resumable, `Terminar la sesión` closes it with what is written. The sheet it opens is
+ * reachable in every state — undecided, not a single set, mid-exercise, after the walk —
+ * because it does not depend on the bottom bar being free. The bottom bar keeps its single
+ * job (the load decision, or `Registrar serie`, or `Siguiente`) and holds no third way out.
+ * Closing asks once only when there is something to lose, and the status it reaches is the
+ * transition table's answer (`finishEvent`), never a rule invented here.
+ *
+ * Three rules hold the file together:
+ *
+ * 1. **Nothing here touches storage or the clock.** The controller does both; `now`
+ *    arrives from the hook and every number below is formatted from it.
+ * 2. **Write first, show after.** The set row is confirmed by the reducer only once the
+ *    write resolved, so a failed write leaves the set exactly where the thumb left it
+ *    and the banner offers `Reintentar` (`sesion-error`).
+ * 3. **Two taps per set.** The rep count is a stepper, effort and discomfort are
+ *    optional chips, and the pinned `Registrar serie` of the open row is the second
+ *    tap (FR-6.7). The detailed path stays for whoever wants it; the fast path below is
+ *    one answer for the whole exercise (S4, S8, T6).
+ *
+ * The only local state is what the reducer deliberately does not own: the reps being
+ * counted, the optional answers of the set in progress, and the keypad's draft weight
+ * (editable between sets, FR-5.7).
+ *
+ * **Correcting a set** (odd/tasks/edit-set.md S1–S6) is the same screen one level deeper:
+ * a 500 ms press on a confirmed row opens that row in place (`SetEditor`), the answers ride
+ * on the same `SetDraft` the active row uses, the kilos borrow the one pinned keypad, and
+ * the pinned bar swaps `Registrar serie` for `Guardar` / `Cancelar`. `Guardar` writes once
+ * through the machine the sheet already writes through — one `persist-set` event for one
+ * set — and `Cancelar` writes nothing at all. No new control per row appears anywhere: the
+ * only visible change on an untouched screen is one quiet line under the sets (S4).
  */
+
+import { ActiveSetEntry, SetProgress } from './EditorialWorkout';
+import { dayFocus, formatDayName } from '../home/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Discomfort, Effort, Exercise } from '../../core/domain';
 import {
@@ -16,10 +68,13 @@ import {
 import {
   Banner,
   Card,
+  Chip,
   EmptyState,
   ErrorBanner,
+  EFFORT_OPTIONS,
+  DISCOMFORT_OPTIONS,
+  SetEditor,
   Icon,
-  Pager,
   PrimaryAction,
   SectionLabel,
   TextButton,
@@ -27,9 +82,7 @@ import {
 } from '../../design-system';
 import { deleteSessionConfirmation, type StoragePort } from '../../storage';
 import {
-  EQUIPMENT_ICON,
   EQUIPMENT_LABEL,
-  ExerciseCard,
   type SetDraft,
 } from './ExerciseCard';
 import { ExerciseIllustration } from './ExerciseIllustration';
@@ -42,8 +95,6 @@ import {
   type SetCorrection,
 } from './editSet';
 import { swipeDirection, type SwipePoint } from './swipe';
-import { ringSegments } from './ring';
-import { SessionRing } from './SessionRing';
 import {
   canSubstitute,
   candidateById,
@@ -78,6 +129,7 @@ import { useSessionController } from './useSession';
 import { summaryHash } from '../summary/route';
 import './session.css';
 
+/** Readaptation is a four-block programme (docs/progression-engine.md §8). */
 /** The fallback step when the library entry is not known: the smallest plate pair. */
 const DEFAULT_INCREMENT_KG = 2.5;
 
@@ -87,6 +139,7 @@ const DEFAULT_INCREMENT_KG = 2.5;
  * library row, and one copy of the table is the only way they cannot drift apart.
  */
 export interface SessionScreenProps {
+  readonly sessionId?: string | undefined;
   readonly storage: StoragePort;
   readonly clock: Clock;
   readonly journal?: SessionJournal | undefined;
@@ -650,8 +703,13 @@ export function SessionExit(props: SessionExitProps): React.ReactElement {
                 </div>
               ) : (
                 <>
-                  {!canFinish ? <p className="ds-meta">Esta sesión ya está cerrada.</p> : null}
-                  {canDiscard ? <p className="ds-meta">Todavía no hay ninguna serie confirmada.</p> : null}
+                  <p className="ds-meta">
+                    {canDiscard
+                      ? 'Puedes dejarla abierta y seguir otro día, o descartarla: no hay ninguna serie confirmada.'
+                      : canFinish
+                        ? 'Puedes dejarla abierta y seguir otro día, o cerrarla con lo que lleves.'
+                        : 'Esta sesión ya está cerrada: salir te deja en Inicio.'}
+                  </p>
                   <div className="session-exit__actions">
                     {exitOffer(canFinish, canDiscard).map((action) => (
                       <button
@@ -681,18 +739,22 @@ export function SessionExit(props: SessionExitProps): React.ReactElement {
 }
 
 export function SessionScreen(props: SessionScreenProps): React.ReactElement {
-  const { storage, clock, journal, onExit, onOpenSummary, topSlot, onReady } = props;
+  const { storage, clock, journal, sessionId, onExit, onOpenSummary, topSlot, onReady } = props;
   const controller = useSessionController({
     storage,
     clock,
+    sessionId,
     ...(journal === undefined ? {} : { journal }),
   });
-  const { runtime, now, screenState } = controller;
+  const { runtime, screenState } = controller;
   const substitute = controller.substitute;
   const machine = controller.machine;
   const session = runtime.session;
 
   const [drafts, setDrafts] = useState<Record<string, SetDraft>>({});
+  const [savingSeries, setSavingSeries] = useState(false);
+  const [workoutAnnouncement, setWorkoutAnnouncement] = useState('');
+  const [enteredWeights, setEnteredWeights] = useState<Record<string, boolean>>({});
   /**
    * The confirmed set that is open in its editor (S2), if any. One at a time, and it is
    * the only thing on the card that answers while it is open.
@@ -729,9 +791,6 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
     discardFailure: null,
   });
   const [library, setLibrary] = useState<readonly Exercise[]>([]);
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const guardRef = useRef(0);
-  const settleRef = useRef<number | null>(null);
   /** The card whose verdict is being written: a second tap must not interrupt the first. */
   const writingRef = useRef<string | null>(null);
 
@@ -785,33 +844,6 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
       }
     },
     [controller, runtime.session],
-  );
-
-  // The reducer owns the card on screen; the scroll container follows it.
-  useEffect(() => {
-    const track = trackRef.current;
-    if (track === null || session === null) return;
-    const left = session.activeIndex * track.clientWidth;
-    if (Math.abs(track.scrollLeft - left) < 4) return;
-    guardRef.current = Date.now() + 400;
-    track.scrollTo({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-  }, [session?.activeIndex, session]);
-
-  const onScroll = useCallback(() => {
-    if (Date.now() < guardRef.current) return;
-    if (settleRef.current !== null) window.clearTimeout(settleRef.current);
-    settleRef.current = window.setTimeout(() => {
-      const track = trackRef.current;
-      if (track === null || track.clientWidth === 0) return;
-      goTo(Math.round(track.scrollLeft / track.clientWidth));
-    }, 120);
-  }, [goTo]);
-
-  useEffect(
-    () => () => {
-      if (settleRef.current !== null) window.clearTimeout(settleRef.current);
-    },
-    [],
   );
 
   // The hero is also the gesture: a horizontal drag moves one exercise, exactly the move
@@ -919,24 +951,36 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
   }, [clock, controller.machine, onReady, runtime.phase]);
 
   const confirmSet = useCallback(
-    (exercise: ExerciseState) => {
+    (exercise: ExerciseState, weightKg: number, reps: number) => {
       const slot = nextSlotOf(exercise);
-      if (slot === null) return;
-      // A confirmed set ends the possibility of a swap (S6): the picker never stays open on
-      // an exercise the write would refuse.
+      if (slot === null || writingRef.current !== null) return;
+      writingRef.current = exercise.id;
+      setSavingSeries(true);
       setSwapping(null);
       const draft = draftFor(exercise);
-      dispatch({
+      void machine.dispatch({
         type: 'set-confirmed',
         exerciseSessionId: exercise.id,
         slot,
-        weightKg: draft.weightKg,
-        actualReps: draft.reps,
+        weightKg,
+        actualReps: reps,
+        decideDisplayedWeight: true,
         effort: effortFromChip(draft.effort) as Effort | null,
         discomfort: discomfortFromChip(draft.discomfort) as Discomfort | null,
+      }, clock.now()).then((next) => {
+        if (next.error !== null || next.rejection !== null) return;
+        const saved = next.session?.exercises.find((set) => set.id === exercise.id)
+          ?.sets.some((entry) => entry.slot === slot && entry.status === 'confirmed');
+        if (!saved) return;
+        patchDraft(exercise, { weightKg, reps, effort: null, discomfort: null, showDiscomfort: false });
+        dismissRecovery();
+        setWorkoutAnnouncement('Serie ' + slot + ' registrada.');
+      }).finally(() => {
+        writingRef.current = null;
+        setSavingSeries(false);
       });
     },
-    [dispatch, draftFor],
+    [clock, machine, draftFor, patchDraft, dismissRecovery],
   );
 
   const skipRemaining = useCallback(
@@ -966,14 +1010,6 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
     },
     [clock, machine],
   );
-
-  const openKeypad = useCallback((exercise: ExerciseState) => {
-    setKeypad({
-      exerciseSessionId: exercise.id,
-      value: formatWeight(draftFor(exercise).weightKg),
-      target: 'draft',
-    });
-  }, [draftFor]);
 
   /* ------------------------------------------------------- correcting a set (S2–S6) */
 
@@ -1038,7 +1074,7 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
     setKeypad(null);
 
     void writeCorrection(
-      (event) => machine.dispatch(event, clock.now()),
+      async (event) => machine.dispatch(event, clock.now()),
       session,
       exerciseSessionId,
       slot,
@@ -1048,6 +1084,8 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
         setEditRefusal(result.refusal);
         return;
       }
+      const current = machine.runtime();
+      if (current.error !== null || current.rejection !== null) return;
       setEditRefusal(null);
       setEditing(null);
     });
@@ -1076,16 +1114,6 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
     patchDraft(exercise, { weightKg: kg });
   }, [dispatch, keypad, patchCorrection, patchDraft, session]);
 
-  const stepWeight = useCallback(
-    (exercise: ExerciseState, direction: number) => {
-      const increment = runtime.exercises[exercise.id]?.loadIncrementKg ?? DEFAULT_INCREMENT_KG;
-      const current = draftFor(exercise).weightKg;
-      const next = Math.max(0, Math.round((current + direction * increment) * 100) / 100);
-      patchDraft(exercise, { weightKg: next });
-    },
-    [draftFor, patchDraft, runtime.exercises],
-  );
-
   // `Ver el resumen`, once the session is terminal. The id is the one the reducer just
   // wrote — `finish` settles the status only after the write resolved — so nothing is
   // read here and no effect is invented. The host decides the address when it has one.
@@ -1112,39 +1140,30 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
    * and drawn in the hero, where the ring's arcs count the exercises. Two scales of one fact,
    * and neither of them is a control.
    */
-  const topBar = (
-    <header className="session__top">
-      {screenState === 'finished' || screenState === 'partial' ? null : (
-        <SessionExit
-          open={exit.open}
-          step={exit.step}
-          canFinish={canFinishSession(session)}
-          setsConfirmed={session === null ? 0 : summarise(session).setsConfirmed}
-          canDiscard={canDiscardSession(session)}
-          discardConfirmation={
-            session === null ? '' : deleteSessionConfirmation(session.dayNameSnapshot)
-          }
-          discardFailure={exit.discardFailure}
-          onOpen={openExit}
-          onClose={closeExit}
-          onLeave={leaveSession}
-          onFinish={chooseFinish}
-          onConfirm={closeAndFinish}
-          onDiscard={confirmDiscard}
-        />
-      )}
-      <div className="session__identity">
-        <p className="session__day">{session === null ? 'Entreno' : session.dayNameSnapshot}</p>
-        {session === null ? null : <p className="session__meta">{headlineProgress(session)}</p>}
-      </div>
-    </header>
+  const exitControl = (
+      <SessionExit
+        open={exit.open}
+        step={exit.step}
+        canFinish={canFinishSession(session)}
+        setsConfirmed={session === null ? 0 : summarise(session).setsConfirmed}
+        canDiscard={canDiscardSession(session)}
+        discardConfirmation={
+          session === null ? '' : deleteSessionConfirmation(session.dayNameSnapshot)
+        }
+        discardFailure={exit.discardFailure}
+        onOpen={openExit}
+        onClose={closeExit}
+        onLeave={leaveSession}
+        onFinish={chooseFinish}
+        onConfirm={closeAndFinish}
+        onDiscard={confirmDiscard}
+      />
   );
 
   if (session === null) {
     return (
       <div className="session" data-state={screenState}>
         {topSlot}
-        {topBar}
         {screenState === 'failed' && runtime.error !== null ? (
           <div className="session__body">
             <ErrorBanner message={runtime.error} onRetry={controller.retry} />
@@ -1152,12 +1171,12 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
         ) : screenState === 'empty' ? (
           <div className="session__body">
             <EmptyState action={{ label: 'Volver a Inicio', onClick: onExit }}>
-              No hay ningún entreno abierto.
+              No hay un entreno abierto.
             </EmptyState>
           </div>
         ) : (
           <div className="session__body">
-            <p className="ds-meta">Abriendo entreno…</p>
+            <p className="ds-meta">Abriendo la sesión…</p>
           </div>
         )}
       </div>
@@ -1166,334 +1185,199 @@ export function SessionScreen(props: SessionScreenProps): React.ReactElement {
 
   const summary = summarise(session);
 
-  const terminal = screenState === 'finished' || screenState === 'partial';
-  const exerciseOnScreen = active;
-  const previous = exerciseOnScreen === null
-    ? null
-    : previousPoint(historyFor(runtime, exerciseOnScreen.exerciseId, exerciseOnScreen.exerciseNameSnapshot));
-  const suggestion = exerciseOnScreen?.recommendation?.suggestedWeightKg ?? null;
-  const decided = exerciseOnScreen !== null && exerciseOnScreen.decision !== null;
-  const slot = exerciseOnScreen === null ? null : nextSlotOf(exerciseOnScreen);
-
-  // ---------------------------------------------------------------- the visual core
-  const heroDetail = exerciseOnScreen === null ? undefined : runtime.exercises[exerciseOnScreen.id];
-  // The artwork the library already maps to this exercise, or nothing at all: a row the
-  // library no longer has falls back to its equipment icon instead of somebody else's
-  // drawing (`illustrationKeyOf`).
-  const heroIllustration = illustrationKeyOf(heroDetail);
-  const swappingExercise =
-    swapping === null
-      ? null
-      : session.exercises.find((exercise) => exercise.id === swapping.exerciseSessionId) ?? null;
-  const swappingDetail =
-    swappingExercise === null ? undefined : runtime.exercises[swappingExercise.id];
-  const candidates =
-    swappingDetail === undefined
-      ? []
-      : substitutionCandidates(swappingDetail, library, runtime.availableEquipment);
-  const equipmentScoped = runtime.availableEquipment.length > 0;
-
+const terminal = screenState === 'finished' || screenState === 'partial';
+  const exercise = active;
+  const slot = exercise === null ? null : nextSlotOf(exercise);
+  const heroDetail = exercise === null ? undefined : runtime.exercises[exercise.id];
+  const heroArt = illustrationKeyOf(heroDetail);
+  const lastForExercise = exercise?.sets.filter((entry) => entry.status === 'confirmed').at(-1)?.set;
+  const historyPrevious = exercise === null ? null
+    : previousPoint(historyFor(runtime, exercise.exerciseId, exercise.exerciseNameSnapshot));
+  const previous = lastForExercise === undefined
+    ? historyPrevious
+    : { weightKg: lastForExercise.weightKg, reps: lastForExercise.actualReps, effort: lastForExercise.effort };
+  const lastRegistered = session.exercises.flatMap((candidate) =>
+    candidate.sets.flatMap((entry) => entry.status === 'confirmed'
+      ? [{ exercise: candidate, slot: entry.slot, at: entry.set.confirmedAt }] : []),
+  ).toSorted((left, right) => right.at - left.at).at(0);
+  const editingExercise = editing === null ? null
+    : session.exercises.find((candidate) => candidate.id === editing.exerciseSessionId) ?? null;
+  const swappingExercise = swapping === null ? null
+    : session.exercises.find((candidate) => candidate.id === swapping.exerciseSessionId) ?? null;
+  const candidates = swappingExercise === null ? []
+    : substitutionCandidates(runtime.exercises[swappingExercise.id], library, runtime.availableEquipment);
+  const alternativeCount = exercise === null ? 0
+    : substitutionCandidates(heroDetail, library, runtime.availableEquipment).length;
+  const firstPending = session.exercises.findIndex((candidate) => nextSlotOf(candidate) !== null);
   const chooseAlternative = (id: string): void => {
     const picked = candidateById(candidates, id);
     if (picked === null || swapping === null) return;
     setSwapping(null);
     substitute(swapping.exerciseSessionId, picked);
   };
+  const focusLabel = dayFocus(session.dayNameSnapshot) ?? formatDayName(session.dayNameSnapshot);
+  const currentDraft = exercise === null ? null : draftFor(exercise);
+  const knownWeight = exercise === null || currentDraft === null ? null
+    : enteredWeights[exercise.id] === true || exercise.usedWeightKg !== null ||
+        exercise.recommendedWeightKg !== null || exercise.recommendation?.suggestedWeightKg != null
+      ? currentDraft.weightKg : previous?.weightKg ?? null;
+  const availableAlternatives = exercise !== null && canSubstitute(exercise, true) && alternativeCount > 0;
+  const prep = focusLabel.toLowerCase().includes('movilidad');
+  const equipment = heroDetail?.equipment;
+  const isBodyweight = equipment === 'bodyweight' || (prep && equipment === undefined);
+  const increment = isBodyweight ? 0 : (heroDetail?.loadIncrementKg || DEFAULT_INCREMENT_KG);
 
-  const bottomBar = ((): React.ReactElement => {
-    // A correction owns the pinned bar while it is open: `Guardar` and `Cancelar` are where
-    // the thumb already is, and `Registrar serie` is gone — a mis-tap there would write a
-    // new set over a half-corrected one.
-    if (editing !== null) {
-      return (
-        <div className="session__actions session__actions--split">
-          <TextButton onClick={cancelCorrection}>Cancelar</TextButton>
-          <PrimaryAction onClick={saveCorrection}>Guardar</PrimaryAction>
+  const toolbar = exercise === null ? null : (
+    <div className="workout-toolbar">
+      <button type="button" disabled={session.activeIndex < 1 || savingSeries}
+        onClick={() => goTo(session.activeIndex - 1)}><Icon name="chevronLeft" size={16} /> Ejercicio anterior</button>
+      {lastRegistered === undefined || !isCorrectable(session, lastRegistered.exercise.id, lastRegistered.slot)
+        ? null : <button type="button" onClick={() => openCorrection(lastRegistered.exercise, lastRegistered.slot)}>
+          Editar última serie
+        </button>}
+      <details className="workout-options" key={exercise.id}>
+        <summary>Más opciones</summary>
+        <div className="workout-options__items">
+          <TextButton disabled={session.activeIndex >= total - 1 || savingSeries}
+            onClick={() => goTo(session.activeIndex + 1)}>Ir al ejercicio siguiente</TextButton>
+          {availableAlternatives ? <TextButton onClick={() => openSwapping(exercise)}>Cambiar ejercicio</TextButton> : null}
+          {slot === null ? null : <TextButton onClick={() => skipRemaining(exercise)}>Saltar series pendientes</TextButton>}
+          {currentDraft === null || slot === null ? null : (
+            <div className="workout-options__items" aria-label="Esfuerzo y molestias">
+              {EFFORT_OPTIONS.map((item) => <Chip key={item} pressed={currentDraft.effort === item}
+                label={'Esfuerzo: ' + item}
+                onClick={() => patchDraft(exercise, { effort: currentDraft.effort === item ? null : item })}>
+                {item}
+              </Chip>)}
+              {!currentDraft.showDiscomfort && currentDraft.discomfort === null
+                ? <Chip onClick={() => patchDraft(exercise, { showDiscomfort: true })}>Añadir molestia</Chip>
+                : DISCOMFORT_OPTIONS.map((item) => <Chip key={item} tone="danger" pressed={currentDraft.discomfort === item}
+                  onClick={() => patchDraft(exercise, { discomfort: currentDraft.discomfort === item ? null : item })}>
+                  {item}
+                </Chip>)}
+            </div>
+          )}
+          {slot === null ? null : <VerdictRow exercise={exercise}
+            onVerdict={(verdict) => answerVerdict(exercise, verdict)} />}
         </div>
-      );
-    }
-
-    if (terminal) {
-      return (
-        <div className="session__actions session__actions--split">
-          <TextButton onClick={() => openSummary(session.id)}>Ver resumen</TextButton>
-          <PrimaryAction onClick={onExit}>Volver a Inicio</PrimaryAction>
-        </div>
-      );
-    }
-
-    if (screenState === 'resumed' || screenState === 'recovered') {
-      return (
-        <div className="session__actions">
-          <PrimaryAction onClick={dismissRecovery}>Continuar entreno</PrimaryAction>
-        </div>
-      );
-    }
-
-    if (exerciseOnScreen !== null && !decided) {
-      if (suggestion === null) {
-        return (
-          <div className="session__actions">
-            <PrimaryAction onClick={() => openKeypad(exerciseOnScreen)}>Elegir peso</PrimaryAction>
-          </div>
-        );
-      }
-      return (
-        <div className="session__actions session__actions--split">
-          <TextButton onClick={() => openKeypad(exerciseOnScreen)}>Otro peso</TextButton>
-          <PrimaryAction
-            onClick={() => dispatch({ type: 'weight-accepted', exerciseSessionId: exerciseOnScreen.id })}
-          >
-            {suggestion === 0 ? 'Empezar ejercicio' : `Usar ${formatWeight(suggestion)} kg`}
-          </PrimaryAction>
-        </div>
-      );
-    }
-
-    // Keep the draft and the weight keypad within reach while the exercise scrolls.
-    if (exerciseOnScreen !== null && slot !== null) {
-      const draft = draftFor(exerciseOnScreen);
-      return (
-        <div className="session__register">
-          <div className="session__actions session__actions--split">
-            <TextButton
-              onClick={() => openKeypad(exerciseOnScreen)}
-              className="session__draft-weight"
-              icon="chevronDown"
-            >
-              <span className="ds-visually-hidden">Cambiar peso, </span>
-              {`${formatWeight(draft.weightKg)} kg`}
-            </TextButton>
-            <PrimaryAction onClick={() => confirmSet(exerciseOnScreen)}>
-              {`Registrar serie · ${draft.reps} reps`}
-            </PrimaryAction>
-          </div>
-        </div>
-      );
-    }
-
-    const isLast = (session.activeIndex ?? 0) + 1 >= total;
-    if (isSessionAnswered(session) || isLast) {
-      return (
-        <div className="session__actions">
-          <PrimaryAction onClick={isSessionAnswered(session) ? closeAndFinish : chooseFinish}>
-            Terminar entreno
-          </PrimaryAction>
-        </div>
-      );
-    }
-
-    return (
-      <div className="session__actions">
-        <PrimaryAction onClick={() => goTo((session.activeIndex ?? 0) + 1)}>Siguiente ejercicio</PrimaryAction>
-      </div>
-    );
-  })();
+      </details>
+    </div>
+  );
 
   return (
-    <div className="session" data-state={screenState}>
+    <div className="session workout-editorial" data-state={screenState}>
       {topSlot}
-      {topBar}
-
-      {runtime.error !== null ? (
-        <div className="session__notice">
-          <ErrorBanner message={runtime.error} onRetry={controller.retry} />
-        </div>
-      ) : null}
-
-      {runtime.rejection !== null ? (
-        <div className="session__notice">
-          <Banner title={runtime.rejection} tone="warning" />
-        </div>
-      ) : null}
+      {terminal || exercise === null ? null : (
+        <header className="workout-top" onPointerDown={onHeroPointerDown} onPointerUp={onHeroPointerUp}
+          onPointerCancel={onHeroPointerCancel}>
+          {heroArt === null ? null : <span className="workout-top__art" aria-hidden="true">
+            <ExerciseIllustration illustration={heroArt} label={exercise.exerciseNameSnapshot} />
+          </span>}
+          <div className="workout-top__line">
+            {exitControl}
+            <span className="workout-top__tag">{focusLabel} &middot; {session.activeIndex + 1}/{total}</span>
+          </div>
+          <h1 className="workout-top__title">{exercise.exerciseNameSnapshot}</h1>
+          {heroDetail?.description?.trim() ? <details key={exercise.id} className="workout-top__tech">
+            <summary>Ver técnica</summary>
+            <p>{heroDetail.description}</p>
+          </details> : null}
+        </header>
+      )}
+      <span className="ds-visually-hidden" role="status">{workoutAnnouncement}</span>
+      {runtime.error === null && runtime.rejection === null ? null : <div className="workout-inner workout-message">
+        {runtime.error !== null ? <ErrorBanner message={runtime.error} onRetry={controller.retry} />
+          : <Banner title={runtime.rejection ?? ''} tone="warning" />}
+      </div>}
 
       {terminal ? (
-        <div className="session__body session__done">
-          <span className="session__done-mark"><Icon name="check" size={30} /></span>
-          <h1 className="ds-screen-title">{screenState === 'finished' ? 'Entreno completado' : 'Entreno guardado'}</h1>
-          <p className="ds-body">{`${summary.setsConfirmed} de ${summary.setsPrescribed} series registradas`}</p>
-        </div>
-      ) : null}
-
-      {/* T6: the exercise on screen, read at a glance — the artwork the library already maps
-          to it (`illustrationKeyOf`), its name, its material and its muscle group. The
-          numbers live in the card below and the session's progress in the header, so the
-          first viewport is identity, prescription and set rows instead of a 34dvh circle. */}
-      {terminal || exerciseOnScreen === null ? null : (
-        <section
-          className="session-hero"
-          aria-label="Ejercicio actual"
-          onPointerDown={onHeroPointerDown}
-          onPointerUp={onHeroPointerUp}
-          onPointerCancel={onHeroPointerCancel}
-        >
-          <div className="session-hero__dial">
-            <SessionRing segments={ringSegments(session)}>
-              {/* The centre of the circle is the movement itself: the artwork the library
-                  already maps to it, or its equipment when the row names none. Nothing else
-                  — the numbers are in the card and the name is beside it. */}
-              <div className="session-hero__art">
-                {heroIllustration === null ? (
-                  heroDetail === undefined ? null : (
-                    <Icon
-                      className="session-hero__icon"
-                      name={EQUIPMENT_ICON[heroDetail.equipment]}
-                      size={40}
-                    />
-                  )
-                ) : (
-                  <ExerciseIllustration
-                    className="session-hero__picture"
-                    illustration={heroIllustration}
-                    label={exerciseOnScreen.exerciseNameSnapshot}
-                  />
-                )}
-              </div>
-            </SessionRing>
+        <>
+          <div className="workout-inner workout-complete">
+            <span className="workout-primary__icon"><Icon name="check" size={24} /></span>
+            <h1 className="workout-set__heading">{screenState === 'finished' ? 'Entreno completado' : 'Entreno guardado'}</h1>
+            <p>{summarise(session).setsConfirmed} series registradas</p>
+            <TextButton onClick={() => openSummary(session.id)}>Ver resumen</TextButton>
           </div>
-          <div className="session-hero__copy">
-            <h1 className="session-hero__name">{exerciseOnScreen.exerciseNameSnapshot}</h1>
-            {heroDetail === undefined ? null : (
-              <p className="ds-caption">{EQUIPMENT_LABEL[heroDetail.equipment]}</p>
-            )}
+          <div className="workout-dock workout-dock--standalone">
+            <button type="button" className="workout-primary" onClick={onExit}>
+              Volver a entrenar <span className="workout-primary__icon"><Icon name="chevronRight" size={24} /></span>
+            </button>
           </div>
-        </section>
-      )}
-
-      {terminal ? null : (
-        <div className="session__track" ref={trackRef} onScroll={onScroll}>
-          {session.exercises.map((exercise, index) => (
-            <div className="session__slide" key={exercise.id} inert={index !== session.activeIndex}>
-              <ExerciseCard
-                exercise={exercise}
-                detail={runtime.exercises[exercise.id]}
-                history={historyFor(runtime, exercise.exerciseId, exercise.exerciseNameSnapshot)}
-                todayWeightKg={
-                  exercise.usedWeightKg ??
-                  exercise.recommendedWeightKg ??
-                  exercise.recommendation?.suggestedWeightKg ??
-                  null
-                }
-                draft={draftFor(exercise)}
-                // While one row is open in its editor the card answers for that row only
-                // (S2): nothing else on it can be confirmed by accident.
-                interactive={!terminal && index === session.activeIndex && editing === null}
-                // The hero above already names the exercise on screen and its material; that
-                // card starts at its numbers. A neighbour slid halfway into view still names
-                // itself, and so does every card once the hero is gone (a finished session), so
-                // no slide is ever a set list without a title.
-                heroShown={!terminal && exerciseOnScreen !== null && index === session.activeIndex}
-                onRepsChange={(reps) => patchDraft(exercise, { reps })}
-                onEffortChange={(effort: EffortChip | null) => patchDraft(exercise, { effort })}
-                onDiscomfortChange={(discomfort: DiscomfortChip | null) =>
-                  patchDraft(exercise, { discomfort })
-                }
-                onShowDiscomfort={() => patchDraft(exercise, { showDiscomfort: true })}
-                onEditWeight={() => openKeypad(exercise)}
-                onWeightStep={(direction) => stepWeight(exercise, direction)}
-                onSkipRemaining={() => skipRemaining(exercise)}
-                substitutedFromName={runtime.substitutions[exercise.id]?.exerciseNameSnapshot}
-                {...(index === session.activeIndex && !decided && previous !== null
-                  ? { onRepeatPrevious: () => dispatch({ type: 'weight-held', exerciseSessionId: exercise.id,
-                      previousWeightKg: previous.weightKg }) }
-                  : {})}
-                extraOptions={
-                  nextSlotOf(exercise) === null ? null : (
-                    <VerdictRow exercise={exercise}
-                      onVerdict={(verdict) => answerVerdict(exercise, verdict)} />
-                  )
-                }
-                {...(!terminal && index === session.activeIndex && editing === null
-                  ? { onCorrectSet: (slot: number) => openCorrection(exercise, slot) }
-                  : {})}
-                {...(editing !== null && editing.exerciseSessionId === exercise.id
-                  ? {
-                      editing: {
-                        slot: editing.slot,
-                        draft: editing.draft,
-                        onRepsChange: (reps: number) => patchCorrection({ reps }),
-                        onEffortChange: (effort: EffortChip | null) =>
-                          patchCorrection({ effort }),
-                        onDiscomfortChange: (discomfort: DiscomfortChip | null) =>
-                          patchCorrection({ discomfort }),
-                        onShowDiscomfort: () => patchCorrection({ showDiscomfort: true }),
-                        onEditWeight: openCorrectionKeypad,
-                      },
-                    }
-                  : {})}
-                {...(!terminal &&
-                index === session.activeIndex &&
-                canSubstitute(exercise, true) &&
-                substitutionCandidates(
-                  runtime.exercises[exercise.id],
-                  library,
-                  runtime.availableEquipment,
-                ).length > 0
-                  ? { onSuggestAlternative: () => openSwapping(exercise) }
-                  : {})}
-              />
-              {index === session.activeIndex && showsCorrectionHint(session, editing !== null) ? (
-                <CorrectionHint />
-              ) : null}
-              {/* The rule refused the correction, in the owner's words, next to the row. */}
-              {editing === null || editRefusal === null ? null : (
-                <p className="ds-caption session-verdict__note" role="status">
-                  {editRefusal}
-                </p>
-              )}
-            </div>
+        </>
+      ) : editing !== null && editingExercise !== null ? (
+        <>
+          <div className="workout-inner">
+            <h2 className="workout-set__heading">Editar serie {editing.slot}</h2>
+            <p className="ds-meta">{editingExercise.exerciseNameSnapshot}</p>
+            <SetEditor index={editing.slot} targetReps={editingExercise.prescription.repRange.lowerBound}
+              weightLabel={formatWeight(editing.draft.weightKg) + ' kg'} reps={editing.draft.reps}
+              effort={editing.draft.effort} discomfort={editing.draft.discomfort}
+              showDiscomfort={editing.draft.showDiscomfort}
+              onRepsChange={(reps) => patchCorrection({ reps })}
+              onEffortChange={(effort) => patchCorrection({ effort })}
+              onDiscomfortChange={(discomfort) => patchCorrection({ discomfort })}
+              onShowDiscomfort={() => patchCorrection({ showDiscomfort: true })}
+              onEditWeight={openCorrectionKeypad} />
+            {editRefusal === null ? null : <p className="ds-meta" role="alert">{editRefusal}</p>}
+          </div>
+          {keypad === null ? null : <div className="session__keypad">
+            <WeightKeypad value={keypad.value} onChange={(value) => setKeypad({ ...keypad, value })}
+              onSubmit={submitKeypad} label="Peso en kilogramos" />
+            <TextButton onClick={() => setKeypad(null)}>Cancelar</TextButton>
+          </div>}
+          <div className="workout-dock workout-dock--standalone">
+            <TextButton onClick={cancelCorrection}>Cancelar edición</TextButton>
+            <button type="button" className="workout-primary" onClick={saveCorrection} disabled={keypad !== null || savingSeries}>
+              Guardar serie <span className="workout-primary__icon"><Icon name="check" size={24} /></span>
+            </button>
+          </div>
+        </>
+      ) : swapping !== null && exercise !== null ? (
+        <div className="workout-inner">
+          <h2 className="workout-set__heading">Cambiar ejercicio</h2>
+          <p className="ds-meta">{substitutionHint(candidates.length, runtime.availableEquipment.length > 0)}</p>
+          {candidates.map((candidate) => (
+            <button type="button" key={candidate.id} className="ds-action session-substitute__option"
+              onClick={() => chooseAlternative(candidate.id)}>
+              <span className="session-substitute__name">{candidate.name}</span>
+              <span className="ds-caption">{EQUIPMENT_LABEL[candidate.equipment]}</span>
+            </button>
           ))}
+          <TextButton onClick={() => setSwapping(null)}>Cancelar</TextButton>
         </div>
-      )}
-
-      {terminal ? null : (
-        <Pager
-          position={(session.activeIndex ?? 0) + 1}
-          total={total}
-          count={false}
-          onPrevious={() => goTo((session.activeIndex ?? 0) - 1)}
-          onNext={() => goTo((session.activeIndex ?? 0) + 1)}
+      ) : exercise !== null && slot !== null && currentDraft !== null ? (
+        <ActiveSetEntry key={exercise.id + ':' + (exercise.exerciseId ?? '') + ':' + slot} exercise={exercise}
+          slot={slot} initialWeight={knownWeight} initialReps={currentDraft.reps} increment={increment}
+          previous={previous} busy={savingSeries} onEdit={(number) => openCorrection(exercise, number)}
+          onRecord={(weight, reps) => confirmSet(exercise, weight, reps)} toolbar={toolbar}
+          onWeightDraft={(weightKg) => {
+            setEnteredWeights((current) => ({ ...current, [exercise.id]: true }));
+            patchDraft(exercise, { weightKg });
+          }}
+          onRepsDraft={(reps) => patchDraft(exercise, { reps })}
         />
+      ) : (
+        <>
+          <div className="workout-inner">
+            <h2 className="workout-set__heading">
+              {isSessionAnswered(session) ? 'Series registradas' : 'Ejercicio registrado'}
+            </h2>
+            {exercise === null ? null : <SetProgress exercise={exercise} slot={null}
+              onEdit={(number) => openCorrection(exercise, number)} />}
+            {toolbar}
+          </div>
+          <div className="workout-dock workout-dock--standalone">
+            <button type="button" className="workout-primary" onClick={() => {
+              if (firstPending < 0 && summary.setsConfirmed === 0) openExit();
+              else if (firstPending < 0) closeAndFinish();
+              else goTo(firstPending);
+            }}>
+              {firstPending < 0 ? 'Terminar entreno' : 'Siguiente ejercicio'}
+              <span className="workout-primary__icon"><Icon name="chevronRight" size={24} /></span>
+            </button>
+          </div>
+        </>
       )}
-
-      {swapping === null || terminal ? null : (
-        <div className="session__substitute">
-          <Card>
-            <SectionLabel>Cambiar ejercicio</SectionLabel>
-            <p className="ds-caption">
-              {substitutionHint(candidates.length, equipmentScoped)}
-            </p>
-            {candidates.map((candidate) => (
-              <button
-                key={candidate.id}
-                type="button"
-                className="ds-action session-substitute__option"
-                onClick={() => chooseAlternative(candidate.id)}
-              >
-                <span className="session-substitute__name">{candidate.name}</span>
-                <span className="ds-caption">{EQUIPMENT_LABEL[candidate.equipment]}</span>
-              </button>
-            ))}
-            <TextButton onClick={() => setSwapping(null)}>Cancelar</TextButton>
-          </Card>
-        </div>
-      )}
-
-      {keypad === null ? null : (
-        <div className="session__keypad">
-          <WeightKeypad
-            value={keypad.value}
-            onChange={(value) =>
-              setKeypad({ ...keypad, value })
-            }
-            onSubmit={submitKeypad}
-            label="Peso en kilogramos"
-          />
-          <TextButton onClick={() => setKeypad(null)}>Cancelar</TextButton>
-        </div>
-      )}
-
-      <div className="session__bar">{bottomBar}</div>
     </div>
   );
 }

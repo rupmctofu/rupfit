@@ -49,14 +49,6 @@ const ALLOWED: AllowList = {
     'background: var(--color-accent-muted);',
     'color: var(--color-accent-text);',
   ],
-  'features/home/daily-training.css': [
-    // The radio border and check confirm which routine will start.
-    'border-color: var(--color-accent-text);',
-    'background: var(--color-accent);',
-    'color: var(--color-accent-ink);',
-    // The recommendation is the only highlighted data point in the grid.
-    'color: var(--color-accent-text);',
-  ],
   'features/summary/summary.css': [
     // Completion badge and metric icons.
     'background: var(--color-accent);',

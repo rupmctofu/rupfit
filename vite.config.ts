@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
       registerType: 'prompt',
       injectRegister: false,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'art/*-editorial-v2.webp'],
         navigateFallback: `${base}index.html`,
         cleanupOutdatedCaches: true,
       },

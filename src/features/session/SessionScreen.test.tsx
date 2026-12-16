@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { SetRow } from '../../design-system';
 import { EFFORT, type ExercisePrescription } from '../../core/domain';
 import { summarise } from '../../core/session/model';
 import type { ExerciseState, SessionEvent, SessionState } from '../../core/session/model';
@@ -41,7 +42,7 @@ import {
 // The project has no DOM to mount the screen in, and the bottom bar is markup the screen
 // builds for itself: S6 is checked where it is written, the way `tests/accent-budget.test.ts`
 // checks the stylesheets. `?raw` is the toolchain's own reader and needs no dependency.
-import screenSource from './SessionScreen.tsx?raw';
+import { ActiveSetEntry } from './EditorialWorkout';
 import { ExerciseCard } from './ExerciseCard';
 import { createSessionMachine, type SessionMachine } from './controller';
 import { createFakeStorage, type FakeStorage } from './fake-port';
@@ -816,27 +817,56 @@ describe('descartar la sesión (S3)', () => {
   });
 });
 
-describe('the bottom bar keeps its single job (S6)', () => {
-  /** The bar's own block: from its declaration to the end of the function that fills it. */
-  function bottomBarSource(source: string): string {
-    const start = source.indexOf('const bottomBar = ((): React.ReactElement => {');
-    const end = source.indexOf('  })();', start);
-    if (start < 0 || end < 0) {
-      throw new Error('the bottom bar moved: this probe can no longer read it');
+
+describe('the editorial set action', () => {
+  it('renders exactly one set-submit and keeps workout completion out of the active set', async () => {
+    const { exercise } = await booted();
+    const markup = renderToStaticMarkup(<ActiveSetEntry exercise={exercise}
+      slot={1} initialWeight={60} initialReps={6} increment={2.5} previous={null} busy={false}
+      onWeightDraft={() => undefined} onRepsDraft={() => undefined}
+      onRecord={() => undefined} onEdit={() => undefined} />);
+    expect(markup).toContain('Completar serie');
+    expect(markup.match(/type="submit"/g)).toHaveLength(1);
+    expect(markup).not.toContain('Terminar entreno');
+    expect(markup).not.toContain('Anterior:');
+  });
+
+  it('shows effort only when a completed set actually has a rating', async () => {
+    const { exercise } = await booted();
+    for (const state of ['confirmed', 'corrected'] as const) {
+      const blank = renderToStaticMarkup(<SetRow index={1} targetReps={8} reps={6} state={state} effort={null} />);
+      const rated = renderToStaticMarkup(<SetRow index={1} targetReps={8} reps={6} state={state} effort="fallo" />);
+      expect(blank).toContain('6 / 8');
+      expect(blank).not.toContain('sin esfuerzo');
+      expect(blank).not.toContain('fallo');
+      expect(rated).toContain('>fallo<');
     }
-    return source.slice(start, end);
-  }
 
-  it('holds no way to finish the session, and no second row under its action', () => {
-    const bar = bottomBarSource(screenSource);
+    const asPrevious = (effort: SetRecord['effort']) => renderToStaticMarkup(<ActiveSetEntry exercise={exercise}
+      slot={2} initialWeight={60} initialReps={6} increment={2.5} previous={{ weightKg: 50, reps: 6, effort }} busy={false}
+      onWeightDraft={() => undefined} onRepsDraft={() => undefined}
+      onRecord={() => undefined} onEdit={() => undefined} />);
+    expect(asPrevious(null)).toMatch(/Anterior: 50 kg × 6<\/p>/);
+    expect(asPrevious(EFFORT.failure)).toMatch(/Anterior: 50 kg × 6 · fallo<\/p>/);
+  });
 
-    // The probe is reading the real bar, not an empty string.
-    expect(bar).toContain('Registrar serie');
-    // S6: closing the session lives in the exit sheet and nowhere else. The recovery
-    // branch's `Descartar y guardar parcial` is not this: it dismisses the resume banner.
-    expect(bar).not.toContain('Terminar la sesión');
-    expect(bar).not.toContain('EXIT_FINISH_LABEL');
-    // And nothing is stacked under the bar's one action any more.
-    expect(bar).not.toContain('session__actions--stack');
+  it('commits the first displayed load and set as one guarded transition, and allows correcting it after the exercise advances', async () => {
+    const { machine, exercise } = await booted();
+    for (let slot = 1; slot <= exercise.prescription.sets; slot += 1) {
+      const result = await machine.dispatch({ type: 'set-confirmed', exerciseSessionId: exercise.id,
+        slot, weightKg: 57.5, actualReps: 8, effort: null, discomfort: null, decideDisplayedWeight: true }, NOW + slot);
+      expect(result.error).toBeNull();
+      expect(result.rejection).toBeNull();
+    }
+    const before = machine.runtime().session?.exercises.find((candidate) => candidate.id === exercise.id);
+    expect(before?.decision).toEqual({ kind: 'manual', kg: 57.5 });
+    expect(before?.sets).toHaveLength(exercise.prescription.sets);
+    const updated = await machine.dispatch({ type: 'set-corrected', exerciseSessionId: exercise.id,
+      slot: exercise.prescription.sets, weightKg: 57.5, actualReps: 9, effort: null, discomfort: null }, NOW + 100);
+    expect(updated.rejection).toBeNull();
+    const after = updated.session?.exercises.find((candidate) => candidate.id === exercise.id);
+    const entry = after?.sets.at(-1);
+    expect(entry?.status === 'confirmed' ? entry.set.actualReps : null).toBe(9);
+    expect(after?.sets.length).toBe(before?.sets.length);
   });
 });

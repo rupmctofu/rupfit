@@ -187,17 +187,6 @@ export class SessionRepository implements SessionRepositoryPort {
           { sessionId, exerciseSessionId },
         );
       }
-      if (
-        exerciseSessionRow.status !== 'pending' &&
-        exerciseSessionRow.status !== 'active'
-      ) {
-        throw new StorageError(
-          'invalidTransition',
-          `A set cannot be confirmed on an exercise session in status ${exerciseSessionRow.status}.`,
-          { exerciseSessionId, status: exerciseSessionRow.status },
-        );
-      }
-
       // §5.4: the set index must extend the existing list, one at a time.
       const storeIndex = sets.index('by_exerciseSession_index');
       const existingSets = await storeIndex.getAll(prefixKeyRange(exerciseSessionId));
@@ -240,6 +229,17 @@ export class SessionRepository implements SessionRepositoryPort {
           );
         }
         return corrected;
+      }
+
+      if (
+        exerciseSessionRow.status !== 'pending' &&
+        exerciseSessionRow.status !== 'active'
+      ) {
+        throw new StorageError(
+          'invalidTransition',
+          `A set cannot be confirmed on an exercise session in status ${exerciseSessionRow.status}.`,
+          { exerciseSessionId, status: exerciseSessionRow.status },
+        );
       }
 
       if (set.index !== lastIndex + 1) {

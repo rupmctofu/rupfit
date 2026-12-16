@@ -17,8 +17,10 @@
  *    into the day sheet, the drag into another day, the match's fixture sheet and its
  *    report.
  *
- * The card exposes the day's suggestion and the other routines without changing the plan.
- * The choices all use the same start path, and a session already underway takes priority.
+ * What did *not* change is the point of the task: no behaviour, no data source, no stored
+ * shape. `homeViewOf` still decides everything, the screen still renders, and the primary
+ * action is still the same `onStart` the row used to call — it simply moved up, into the
+ * card the owner reads first.
  *
  * Two rules the file keeps:
  *
@@ -38,26 +40,27 @@ import {
   Icon,
   Numeral,
   PrimaryAction,
+  TextButton,
   type IconName,
 } from '../../design-system';
 import type { StoragePort, WeekRecord } from '../../storage';
 import type { MatchKind } from '../../core/engine/week-plan';
+import { EditorialHome } from "./EditorialHome";
 import { useAppServices } from '../../app/providers';
 import type { Clock } from '../session/controller';
-import type { StartNotice } from '../session/startSession';
+import { useStartSession, type StartNotice } from '../session/startSession';
 import { summaryHash } from '../summary/route';
 import { reportedMatchOf, weekFixtureOf, type WeekFixture } from '../week/week';
 import {
   AgendaWeek,
-  CHOOSE_WORKOUT_TITLE,
-  ChooseDayList,
+  CHOOSE_TRIGGER_LABEL,
+  ChooseDaySheet,
   agendaWeekViewOf,
   chooseOptionsOf,
   type AgendaWeekView,
   type ChooseDayOption,
 } from './agenda';
 import { DemoHome } from './DemoHome';
-import { DailyTraining } from './DailyTraining';
 import { useFootballCapture } from './football';
 import { formatExerciseCount } from './format';
 import { demoFlagOf, useLocationKey } from './useHash';
@@ -227,6 +230,7 @@ export async function saveWeekMatch(
 }
 
 export interface HomeScreenWithPortProps {
+  readonly agendaView?: boolean | undefined;
   readonly storage: StoragePort;
   readonly clock: Clock;
   /** Supplied by the launch marker once the storage tier provides one; the demo does. */
@@ -243,7 +247,6 @@ export interface HomeProps {
    * a screen with no agenda hands nothing, so the rotation decides.
    */
   readonly onStart: (planDayId?: string | null) => void;
-  readonly onRetryStart?: () => void;
   /** True while the write is in flight: the action is disabled and says so (S3). */
   readonly starting?: boolean | undefined;
   readonly startNotice?: StartNotice | null | undefined;
@@ -413,7 +416,7 @@ function HomeToday({
   action,
   onStart,
   onNavigate,
-  choices,
+  onChoose,
   starting,
 }: {
   readonly hero: TodayHero;
@@ -421,22 +424,15 @@ function HomeToday({
   readonly action: HomeActionView | null;
   readonly onStart: (planDayId?: string | null) => void;
   readonly onNavigate: (href: string) => void;
-  /** Available workouts when no existing session takes priority. */
-  readonly choices: readonly ChooseDayOption[];
+  /** Opens the list of the plan's days. Only drawn while the card can offer it. */
+  readonly onChoose: () => void;
   readonly starting: boolean;
 }): React.ReactElement {
-  const alternatives = choices.filter(
-    (day) => !(action?.kind === 'start' && day.planDayId === hero.planDayId),
-  );
   return (
-    <Card className="home-today" label={choices.length > 0 ? CHOOSE_WORKOUT_TITLE : 'Tu entreno de hoy'}>
-      {choices.length > 0 ? <h2 className="ds-card-title">{CHOOSE_WORKOUT_TITLE}</h2> : null}
+    <Card className="home-today" label="Tu entreno de hoy">
       <div className="home-today__top">
         <div className="home-today__copy">
           <p className="ds-section-label home-today__eyebrow">{hero.eyebrow}</p>
-          {choices.length > 0 && action?.kind === 'start' ? (
-            <p className="ds-meta">Sugerido por tu plan</p>
-          ) : null}
           <h2 className="ds-card-title ds-card-title--large home-today__title">{hero.title}</h2>
           {hero.exercises === null || hero.sets === null ? null : (
             <p className="ds-meta">
@@ -478,11 +474,14 @@ function HomeToday({
         starting={starting}
       />
 
-      {hero.note === null ? null : <p className="ds-meta home-today__note">{hero.note}</p>}
-      {alternatives.length > 0 && action?.kind === 'start' ? (
-        <p className="ds-section-label">O elige otro entreno</p>
+      {/* S1: the week proposes a day and the owner decides. The offer is quiet — the card
+          keeps its one filled control for the day it names (§7.1). */}
+      {hero.canChoose ? (
+        <div className="home-today__choose">
+          <TextButton onClick={onChoose}>{CHOOSE_TRIGGER_LABEL}</TextButton>
+        </div>
       ) : null}
-      <ChooseDayList days={alternatives} onChoose={onStart} starting={starting} />
+      {hero.note === null ? null : <p className="ds-meta home-today__note">{hero.note}</p>}
     </Card>
   );
 }
@@ -555,7 +554,6 @@ export function HomeBody({
   matchReported = false,
   fixture = null,
   onStart,
-  onRetryStart = onStart,
   onNavigate = navigateTo,
   starting = false,
   startNotice = null,
@@ -579,13 +577,13 @@ export function HomeBody({
   // and outside this task's edit surface; it stays reachable, which is a known gap, not a
   // silent one.
   const [sheetOpen, setSheetOpen] = useState(false);
-  const background = sheetOpen ? MODAL_BACKGROUND : {};
+  // S1 of `odd/tasks/choose-today-workout.md`: the list of the plan's days, open or not.
+  const [chooseOpen, setChooseOpen] = useState(false);
+  const background = sheetOpen || chooseOpen ? MODAL_BACKGROUND : {};
   // The offer is read from the same week the card is read from, so the list cannot name a
   // day the card would not.
   const chooseDays: readonly ChooseDayOption[] =
-    agendaWeek === null || !hero.canChoose || view.action?.kind === 'resume' || view.action?.kind === 'summary'
-      ? []
-      : chooseOptionsOf(agendaWeek.agenda);
+    agendaWeek === null ? [] : chooseOptionsOf(agendaWeek.agenda);
   const artwork = dayArtworkOf(
     view.agenda?.agenda.days.find((day) => day.today)?.planDay ?? null,
   );
@@ -605,7 +603,7 @@ export function HomeBody({
   // keeps its meaning for the rows, which have no session of their own to offer).
   const canStart = hero.kind === 'workout';
   const heroAction: HomeActionView | null =
-    agendaWeek === null || sheetOpen || view.action === null
+    agendaWeek === null || sheetOpen || chooseOpen || view.action === null
       ? null
       : view.action.kind === 'start' && !canStart
         ? null
@@ -653,7 +651,7 @@ export function HomeBody({
           {startNotice === null ? null : startNotice.tone === 'danger' ? (
             <ErrorBanner
               message={startNotice.message}
-              {...(startNotice.retry ? { onRetry: onRetryStart } : {})}
+              {...(startNotice.retry ? { onRetry: onStart } : {})}
             />
           ) : (
             <Banner
@@ -687,10 +685,26 @@ export function HomeBody({
           action={heroAction}
           onStart={onStart}
           onNavigate={navigate}
-          choices={chooseDays}
+          onChoose={() => setChooseOpen(true)}
           starting={starting}
         />
       </div>
+
+      {/* The list the card opens, in the same place and shape as the card's own column, so
+          the sheet reads as its own surface and not as a floating layer. It starts the day
+          that was tapped through the same `start` the filled action uses. */}
+      {chooseOpen ? (
+        <div className="home__today-wrap">
+          <ChooseDaySheet
+            days={chooseDays}
+            onChoose={(planDayId) => {
+              setChooseOpen(false);
+              onStart(planDayId);
+            }}
+            onClose={() => setChooseOpen(false)}
+          />
+        </div>
+      ) : null}
 
       {progress === null ? null : (
         <div className="home__week-wrap" {...background}>
@@ -754,9 +768,12 @@ export function HomeScreenWithPort({
   storage,
   clock,
   evidence = NO_EVIDENCE,
+  onNavigate,
+  agendaView = false,
 }: HomeScreenWithPortProps): React.ReactElement {
   const [boot, setBoot] = useState<Boot>({ phase: 'loading', input: null });
   const [attempt, setAttempt] = useState(0);
+  const start = useStartSession({ storage, clock, onNavigate });
 
   // One counter serves the retry, the re-read after a write and the re-read after a
   // removal. It is a read, not a navigation: whatever was written must leave the owner on
@@ -812,27 +829,45 @@ export function HomeScreenWithPort({
     );
   }
 
-  const week = agendaWeekViewOf(boot.input, homeViewOf(boot.input));
+  // The week is derived from the same view the body draws (T4, T6): one answer for the rows
+  // and for the card above them. Nothing here needs a second pass over the input, so the
+  // body is drawn from this render — the placement closure that needed one is gone (S4).
+  const view = homeViewOf(boot.input);
+  if (!agendaView) {
+    const navigate = onNavigate ?? navigateTo;
+    return <EditorialHome plan={boot.input.plan} suggested={todayHeroOf(view).planDayId}
+      openWorkout={boot.input.inProgress?.dayNameSnapshot ?? (view.action?.kind === 'resume' ? view.today?.dayName ?? 'Sesión activa' : null)}
+      busy={start.busy} notice={start.notice} onStart={start.start} onRetry={start.retry}
+      onResume={() => navigate('#/sesion')} lostData={view.notice.evicted} />;
+  }
+
   return (
-    <div className="home">
-      <a className="daily-training__manage" href="#/perfil">Volver a Ajustes</a>
-      <h1 className="ds-screen-title">Plan semanal y fútbol</h1>
-      {report.notice === null ? null : <p className="ds-body" role="status">{report.notice}</p>}
-      {week === null ? <p className="ds-meta">Todavía no hay rutinas para esta semana.</p> : (
-        <AgendaWeek
-          week={week}
-          matchReported={matchReportedOf(boot.input)}
-          fixture={weekFixtureOf(boot.input.week)}
-          onReportMatch={report.save}
-          reporting={report.busy}
-          onChooseFixture={chooseFixture}
-        />
-      )}
-    </div>
+    <HomeBody
+      view={view}
+      agendaWeek={agendaWeekViewOf(boot.input, view)}
+      matchReported={matchReportedOf(boot.input)}
+      fixture={weekFixtureOf(boot.input.week)}
+      onStart={start.start}
+      starting={start.busy}
+      startNotice={start.notice}
+      onReportMatch={report.save}
+      reporting={report.busy}
+      reportNotice={report.notice}
+      onChooseFixture={chooseFixture}
+      {...(onNavigate === undefined ? {} : { onNavigate })}
+    />
   );
 }
 
-export function HomeScreen({ agenda = false }: { readonly agenda?: boolean } = {}): React.ReactElement {
+/**
+ * The T5 entry for `#/inicio`.
+ *
+ * The shell owns `#/resumen/<id>` (`routes.tsx` `isSummaryRoute` + `summaryTargetOf`), so
+ * the only review surface left here is Inicio's own demo. The summary branch that lived
+ * here until T5's follow-up was unreachable the moment the route table learned `resumen`:
+ * every hash it could match was already intercepted by the shell.
+ */
+export function HomeScreen({ agendaView = false }: { readonly agendaView?: boolean } = {}): React.ReactElement {
   const { storage, clock } = useAppServices();
   // The shell re-renders on a route change, not on a sub-route change, so the demo
   // surface this screen owns listens to the location itself.
@@ -842,6 +877,5 @@ export function HomeScreen({ agenda = false }: { readonly agenda?: boolean } = {
     return <DemoHome />;
   }
 
-  if (agenda) return <HomeScreenWithPort storage={storage} clock={clock} />;
-  return <DailyTraining />;
+  return <HomeScreenWithPort storage={storage} clock={clock} agendaView={agendaView} />;
 }

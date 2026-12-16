@@ -262,7 +262,7 @@ export interface SetAnswers {
 export type SessionEvent =
   /** `Empezar entrenamiento` (§7: the row does not move until the first set). */
   | { readonly type: 'session-started' }
-  | ({ readonly type: 'set-confirmed' } & SetAnswers)
+  | ({ readonly type: 'set-confirmed'; readonly decideDisplayedWeight?: boolean } & SetAnswers)
   /** FR-7.4: correct a logged set after the fact, including from the summary. */
   | ({ readonly type: 'set-corrected' } & SetAnswers)
   | { readonly type: 'set-skipped'; readonly exerciseSessionId: string; readonly slot: number }
@@ -531,7 +531,15 @@ function confirmSet(
     startedAt: state.startedAt ?? now,
   };
 
-  const written = withEntry(exercise, { status: 'confirmed', slot: event.slot, set });
+  const recommended = exercise.recommendation?.suggestedWeightKg ?? null;
+  const withDecision: ExerciseState = exercise.decision !== null || event.decideDisplayedWeight !== true
+    ? exercise : {
+      ...exercise,
+      decision: recommended === event.weightKg ? { kind: 'accepted' } : { kind: 'manual', kg: event.weightKg },
+      recommendedWeightKg: recommended,
+      loadDeltaKg: recommended === null ? null : event.weightKg - recommended,
+    };
+  const written = withEntry(withDecision, { status: 'confirmed', slot: event.slot, set });
   const confirmed: ExerciseState = {
     ...written,
     status: 'active',
@@ -574,7 +582,6 @@ function correctSet(
   const index = indexOfExercise(state, event.exerciseSessionId);
   const exercise = state.exercises[index] ?? null;
   if (exercise === null) return unknownExercise(state, event.exerciseSessionId);
-  if (isClosed(exercise)) return exerciseClosed(state);
 
   const existing = exercise.sets.find((entry) => entry.slot === event.slot) ?? null;
   if (existing === null || existing.status !== 'confirmed') {

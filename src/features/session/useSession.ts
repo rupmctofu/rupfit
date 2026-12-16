@@ -24,18 +24,16 @@ import {
 import { createSessionStorageJournal } from './journal';
 
 export interface UseSessionOptions {
+  readonly sessionId?: string | undefined;
   readonly storage: StoragePort;
   readonly clock: Clock;
   readonly journal?: SessionJournal | undefined;
-  /** The tick of the top bar. One second, never less. */
-  readonly tickMs?: number | undefined;
 }
 
 export interface SessionController {
   /** The machine itself, for the demo's primed events. Not used by the screen's UI. */
   readonly machine: SessionMachine;
   readonly runtime: SessionRuntime;
-  readonly now: number;
   readonly screenState: ScreenState;
   dispatch(event: SessionEvent): void;
   /** `Sugerir otro ejercicio`, applied to one exercise session of this session. */
@@ -45,35 +43,19 @@ export interface SessionController {
 }
 
 export function useSessionController(options: UseSessionOptions): SessionController {
-  const { storage, clock, journal, tickMs = 1000 } = options;
+  const { storage, clock, journal, sessionId } = options;
 
   // One machine per mount. The demo remounts the screen per scenario with a `key`, so
   // a new scenario never inherits the previous one's writes.
   const [machine] = useState(() =>
-    createSessionMachine({ storage, clock, journal: journal ?? createSessionStorageJournal() }),
+    createSessionMachine({ storage, clock, sessionId, journal: journal ?? createSessionStorageJournal() }),
   );
 
   const runtime = useSyncExternalStore(machine.subscribe, machine.runtime, machine.runtime);
-  const [now, setNow] = useState(() => clock.now());
 
   useEffect(() => {
     void machine.boot();
   }, [machine]);
-
-  useEffect(() => {
-    const read = (): void => setNow(clock.now());
-    read();
-    const interval = window.setInterval(read, tickMs);
-    // A locked screen suspends timers; the first thing after waking is a fresh read.
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') read();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [clock, tickMs]);
 
   const dispatch = useCallback(
     (event: SessionEvent) => {
@@ -99,5 +81,5 @@ export function useSessionController(options: UseSessionOptions): SessionControl
 
   const screenState = useMemo(() => screenStateOf(runtime), [runtime]);
 
-  return { machine, runtime, now, screenState, dispatch, substitute, retry, dismissRecovery };
+  return { machine, runtime, screenState, dispatch, substitute, retry, dismissRecovery };
 }

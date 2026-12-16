@@ -39,7 +39,7 @@ import {
   type ProgressionHistory,
   type StartInput,
 } from './start';
-import { runStart, SESSION_HASH } from './startSession';
+import { runStart, sessionHash, sessionTargetOf } from './startSession';
 
 /* ------------------------------------------------------------------ fixtures */
 
@@ -609,7 +609,8 @@ describe('runStart', () => {
 
     expect(outcome).toMatchObject({ kind: 'opened', created: true });
     expect(storage.calls).toContain('sessions.create');
-    expect(visited).toEqual([SESSION_HASH]);
+    if (outcome.kind !== 'opened') throw new Error('Expected opened');
+    expect(visited).toEqual([sessionHash(outcome.sessionId)]);
     expect(storage.stored()).toHaveLength(1);
     expect(storage.stored()[0]?.status).toBe('scheduled');
     expect(storage.stored()[0]?.exercises.every((entry) => entry.sets.length === 0)).toBe(true);
@@ -639,7 +640,7 @@ describe('runStart', () => {
 
     expect(outcome).toMatchObject({ kind: 'opened', sessionId: open.id, created: false });
     expect(storage.calls).not.toContain('sessions.create');
-    expect(visited).toEqual([SESSION_HASH]);
+    expect(visited).toEqual([sessionHash(open.id)]);
   });
 
   it('refuses without a profile and writes nothing', async () => {
@@ -795,13 +796,13 @@ describe('a session created through the real port', () => {
         null,
       );
       expect(outcome.kind).toBe('opened');
-      expect(visited).toEqual([SESSION_HASH]);
-      if (outcome.kind !== 'opened') return;
+      if (outcome.kind !== 'opened') throw new Error('Expected opened');
+      expect(visited).toEqual([sessionHash(outcome.sessionId)]);
 
       const stored = await storage.sessions.byId(outcome.sessionId);
       expect(stored?.exercises[0]?.recommendation?.suggestedWeightKg).toBeNull();
 
-      const runtime = await createSessionMachine({ storage, clock }).boot();
+      const runtime = await createSessionMachine({ storage, clock, sessionId: sessionTargetOf(visited[0] ?? '') }).boot();
       expect(runtime.phase).toBe('ready');
       expect(runtime.session?.id).toBe(outcome.sessionId);
       expect(runtime.session?.dayNameSnapshot).toBe(LOWER.name);
@@ -812,5 +813,37 @@ describe('a session created through the real port', () => {
     } finally {
       storage.close();
     }
+  });
+});
+
+
+describe('the selected routine route', () => {
+  it('round-trips an ID without treating the demo or a malformed URL as an ID', () => {
+    expect(sessionTargetOf(sessionHash('day/one'))).toBe('day/one');
+    expect(sessionTargetOf('#/sesion/demo')).toBeUndefined();
+    expect(sessionTargetOf('#/sesion/id/%ff')).toBeUndefined();
+  });
+
+  it('opens the selected exact ID even if an earlier same-day workout is scheduled', async () => {
+    freshIndexedDb();
+    const storage = createStorage();
+    try {
+      await storage.open();
+      await storage.exercises.save(SQUAT);
+      await storage.plan.save(LOWER);
+      await storage.profile.save(PROFILE);
+      let id = 0;
+      const deps = { storage, clock: CLOCK, onNavigate: () => undefined, newId: () => 'editorial-' + String(++id) };
+      const first = await runStart(deps, LOWER.id);
+      if (first.kind !== 'opened') throw new Error('Expected opened');
+      const original = await storage.sessions.byId(first.sessionId);
+      if (original === undefined) throw new Error('Expected stored');
+      const secondId = 'editorial-second';
+      await storage.sessions.create({ ...original, id: secondId,
+        exercises: original.exercises.map((exercise) => ({ ...exercise, id: exercise.id + '-second' })) });
+      const runtime = await createSessionMachine({ storage, clock: CLOCK, sessionId: secondId }).boot();
+      expect(runtime.session?.id).toBe(secondId);
+      expect((await storage.sessions.byId(first.sessionId))?.status).toBe('scheduled');
+    } finally { storage.close(); }
   });
 });

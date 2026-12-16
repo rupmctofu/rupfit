@@ -75,7 +75,11 @@ body {
   position: sticky;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* Four destinations and one action: the action's column is as wide as the control itself
+     (its label plus padding, ~73 px), and the four 1fr columns take the rest — ~62 px per
+     destination at 320 px, ~89 px at 430 px. Nothing wraps and the four tabs never become
+     five. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   /* The bar is the surface the screen sits on, one step above the canvas, closed by the
      system's hairline: no blur, no glass, nothing floating over the content. */
   border-top: var(--layout-hairline) solid var(--color-hairline);
@@ -132,16 +136,6 @@ body {
   }
 }
 
-.shell[data-route='inicio'] {
-  height: 100dvh;
-  overflow: hidden;
-}
-
-.shell[data-route='inicio'] .shell__main {
-  min-height: 0;
-  padding-bottom: 0;
-}
-
 /* ------------------------------------------------------------- the entry screen */
 /* The mark on the app's own canvas, centred, while the shell decides what to show. It is
    not a spinner: there is nothing to spin for local data, and one still mark says "this is
@@ -179,3 +173,11 @@ body {
     animation: none;
   }
 }
+
+.tabbar { z-index: 2; background: #100d18; border-color: #382944; }
+.tabbar__tab { min-height: 49px; justify-content: center; position: relative; font: 600 0.68rem/1.2 ui-monospace, Consolas, monospace; text-transform: uppercase; color: #c1b6ca; }
+.tabbar__tab[aria-current='page'] { color: #fbf8ff; }
+.tabbar__tab[aria-current='page']::after { content: ''; width: 36px; border-radius: 3px; height: 3px; background: #a44eff; position: absolute; bottom: 3px; }
+.tabbar__tab:focus-visible { outline: 2px solid #d6ff25; outline-offset: -3px; }
+.shell:has(.editorial-home) { background: #100d18; }
+.shell__main:has(.editorial-home) { padding-bottom: 0; }

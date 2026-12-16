@@ -48,7 +48,8 @@ const DEFAULT_ROUTE: Route = 'inicio';
 
 /** The tab a route belongs to: a drill-down lights up its parent tab. */
 export function tabFor(route: Route): Route {
-  if (route === 'entrenar' || route === 'inicio/agenda') return 'perfil';
+  if (route === 'inicio/agenda') return 'perfil';
+  if (route === 'entrenar') return 'perfil';
   if (
     route === 'progreso/historial' ||
     route === 'progreso/peso' ||
@@ -83,6 +84,7 @@ function parse(hash: string): Route {
   const path = hash.replace(/^#\/?/, '').replace(/\/+$/, '');
   // `#/resumen/<sessionId>` is one route with a parameter, not one entry per session:
   // the summary reads its id from the hash, the way Progreso reads its drill-down.
+  if (path.startsWith('sesion/id/')) return 'sesion';
   if (path.startsWith('resumen/')) return path === 'resumen/demo' ? 'resumen/demo' : 'resumen';
   // `#/progreso/ejercicio/<exerciseKey>` is the same shape: one route, the key read
   // from the hash. The key is percent-encoded, so it can never add a slash here.

@@ -9,11 +9,12 @@ import {
   type Route,
 } from './routes';
 import { AppProvider, useAppServices } from './providers';
-import { Icon, PrimaryAction, type IconName } from '../design-system';
+import { PrimaryAction } from '../design-system';
 import { HomeScreen } from '../features/home/HomeScreen';
 import { TrainScreen } from '../features/train/TrainScreen';
 import { ProgressScreen } from '../features/progress/ProgressScreen';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
+import { sessionTargetOf } from '../features/session/startSession';
 import { SessionScreen } from '../features/session/SessionScreen';
 import { DemoSession } from '../features/session/DemoSession';
 import { SummaryEntry } from '../features/summary/SummaryEntry';
@@ -31,24 +32,11 @@ const GalleryScreen = lazy(async () => {
   return { default: GalleryScreen };
 });
 
-const TABS: readonly { route: Route; label: string; icon: IconName }[] = [
-  { route: 'inicio', label: 'Hoy', icon: 'home' },
-  { route: 'progreso', label: 'Historial', icon: 'chart' },
-  { route: 'perfil', label: 'Ajustes', icon: 'person' },
+const TABS: readonly { route: Route; label: string }[] = [
+  { route: 'inicio', label: 'Entrenar' },
+  { route: 'progreso', label: 'Historial' },
+  { route: 'perfil', label: 'Ajustes' },
 ];
-
-type TabSpec = (typeof TABS)[number];
-
-function TabLink({ tab, current }: { readonly tab: TabSpec; readonly current: boolean }): React.ReactElement {
-  return (
-    <a className="tabbar__tab" href={`#/${tab.route}`} aria-current={current ? 'page' : undefined}>
-      <span className="tabbar__icon" aria-hidden="true">
-        <Icon name={tab.icon} size={20} />
-      </span>
-      <span className="tabbar__label">{tab.label}</span>
-    </a>
-  );
-}
 
 /**
  * `false` while the shell is still answering, and for a moment after, so the mark does not
@@ -82,10 +70,10 @@ type ShellRoute =
 
 function Screen({ route }: { route: ShellRoute }): React.ReactElement {
   switch (route) {
+    case 'inicio/agenda':
+      return <HomeScreen agendaView />;
     case 'inicio':
       return <HomeScreen />;
-    case 'inicio/agenda':
-      return <HomeScreen agenda />;
     case 'entrenar':
       return <TrainScreen />;
     case 'progreso':
@@ -137,9 +125,16 @@ function Screen({ route }: { route: ShellRoute }): React.ReactElement {
  * La cuenta se pide también aquí, antes que nada de lo anterior: con proyecto configurado
  * y sin sesión, `AccountScreen` ocupa el sitio del tab —sin barra, porque la entrada no es
  * un destino— y ofrece las dos salidas que pide L2: entrar (o crear la cuenta) y «Seguir
- * sin cuenta», que se recuerda en el dispositivo y deja la app local intacta. Sin
+ * sin cuenta», que cierra la entrada por esta sesión y deja la app local intacta. Sin
  * proyecto no se pregunta nada, y con una sesión restaurada se entra sin ver el formulario
  * (`src/features/onboarding/account-gate.ts`).
+ *
+ * The bar carries four destinations and one action, `Tu Entreno` (S1). The action is not a
+ * fifth tab: it is the design system's primary action, sitting between the second and third
+ * destination, and it navigates the way Inicio does — `SESSION_HASH` and `useStartSession`,
+ * one `planStart`, one writer, no second router. `trainingAccess` (./trainingAccess.ts)
+ * decides resume-vs-start-vs-refuse from the offer the gate already holds; a refusal says
+ * one of `START_COPY`'s sentences just above the bar and never moves the owner.
  */
 function AppShell(): React.ReactElement {
   const route = useHashRoute();
@@ -218,9 +213,17 @@ function AppShell(): React.ReactElement {
       ? { auth: accountGate.auth, passwordMinLength: accountGate.passwordMinLength }
       : null;
 
+  // The sheet owns the whole viewport, so the tab bar is not drawn behind it. The
+  // gallery is a full-screen review page too: four tabs stay four, none «current».
+  // While the account is being asked the bar is not drawn either: the entry is not a tab,
+  // and its two ways out are the only navigation it offers.
+  const showTabs = entry === null && gate.offer.kind !== 'setup' && route !== 'empezar' && !isSessionRoute(route) && !isSummaryRoute(route) && route !== 'galeria';
+
+
+
+  // `#/empezar` is explicit: the owner (or a support note) asked for that screen and it
+  // shows even when the store already trains, where it only adds what is missing.
   const showSetup = route === 'empezar' || gate.offer.kind === 'setup';
-  const showTabs = entry === null && !showSetup && !isSessionRoute(route) &&
-    !isSummaryRoute(route) && route !== 'galeria';
   const leaveSetup = (): void => {
     gate.reload();
     window.location.hash = '#/inicio';
@@ -232,6 +235,8 @@ function AppShell(): React.ReactElement {
       <main className="shell__main">
         {route === 'sesion' ? (
           <SessionScreen
+            key={sessionTargetOf(hash) ?? 'resume'}
+            sessionId={sessionTargetOf(hash)}
             storage={storage}
             clock={clock}
             journal={journal}
@@ -263,7 +268,10 @@ function AppShell(): React.ReactElement {
       {showTabs ? (
         <nav className="tabbar" aria-label="Navegación principal">
           {TABS.map((tab) => (
-            <TabLink key={tab.route} tab={tab} current={tabFor(route) === tab.route} />
+            <a key={tab.route} className="tabbar__tab" href={'#/' + tab.route}
+              aria-current={tabFor(route) === tab.route ? 'page' : undefined}>
+              <span className="tabbar__label">{tab.label}</span>
+            </a>
           ))}
         </nav>
       ) : null}

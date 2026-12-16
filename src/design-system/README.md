@@ -215,7 +215,7 @@ machine (T4). Likewise no component formats a number: values arrive as strings w
 the Spanish comma already in them.
 
 Copy is Spanish and matches the artboard word for word where the artboard has a
-word: `Aceptar`, `Repetir`, `Otro peso`, `Listo`, `Confirmar`, `sin esfuerzo`,
+word: `Aceptar`, `Repetir`, `Otro peso`, `Listo`, `Confirmar`,
 `fácil · correcto · duro · fallo`, `molestia · dolor`, `RÉCORD`, `Peso de hoy`,
 `Cambiar`, `Reintentar`, `Hecho`. The rest bar's strings (`+15 s`, `DESCANSO
 TERMINADO`) went with the component (T4b); `Descanso` survives only where it names a

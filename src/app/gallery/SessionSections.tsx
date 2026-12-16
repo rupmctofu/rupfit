@@ -84,7 +84,7 @@ export function SessionSections(): React.ReactElement {
             onEffortChange={noop}
           />
         </Demo>
-        <Demo state="confirmed sin esfuerzo">
+        <Demo state="confirmed con valoración en blanco">
           <SetRow index={5} targetReps={10} state="confirmed" reps={10} onConfirm={noop} />
         </Demo>
         <Demo state="corrected">

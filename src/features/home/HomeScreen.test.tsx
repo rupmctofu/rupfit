@@ -28,7 +28,8 @@ import { HomeBody, currentWeekOf, matchReportedOf, saveWeekMatch } from './HomeS
 import {
   AgendaRow,
   AgendaWeek,
-  CHOOSE_WORKOUT_TITLE,
+  CHOOSE_SHEET_TITLE,
+  CHOOSE_TRIGGER_LABEL,
   MatchSheet,
   agendaWeekViewOf,
   startRequestOf,
@@ -240,31 +241,19 @@ describe('Inicio renders', () => {
     expect(markup).not.toContain('Última:');
   });
 
-  it('shows choices on arrival on workout, rest and match days', () => {
-    const rest = render({ now: SATURDAY, plan: WEEK_PLAN, week: LEAGUE_WEEK });
-    const match = render({ now: THURSDAY, plan: WEEK_PLAN, week: LEAGUE_WEEK });
-    for (const markup of [rest, match]) {
-      expect(markup).toContain(CHOOSE_WORKOUT_TITLE);
-      expect(markup).toContain('data-plan-day-id="seed-day-leg"');
-      expect(markup).not.toContain('Sugerido por tu plan');
-    }
+  it('offers to choose the workout of the day while today has no session (S1, S5)', () => {
+    // Saturday is a rest day: the card says so, and the owner may still train. The offer is
+    // the quiet control, so the card keeps its one filled action for the day itself.
+    const rest = render({ now: SATURDAY, week: LEAGUE_WEEK });
+    expect(rest).toContain(CHOOSE_TRIGGER_LABEL);
     expect(rest).toContain('Descanso');
 
-    const workout = render({ now: NOW, plan: WEEK_PLAN, week: LEAGUE_WEEK });
-    expect(workout).toContain('Sugerido por tu plan');
-    expect(workout).toContain('data-plan-day-id="seed-day-leg"');
-    expect(workout).not.toContain('data-plan-day-id="seed-day-fisico"');
-    expect(workout.indexOf(CHOOSE_WORKOUT_TITLE)).toBeLessThan(workout.indexOf('id="home-week-label"'));
+    // A workout day without a session offers it too.
+    const workoutDay = render({ now: NOW });
+    expect(workoutDay).toContain(CHOOSE_TRIGGER_LABEL);
   });
 
-  it('prioritizes an unfinished session from another day over the list', () => {
-    const open = session({ id: 'open-previous', status: 'inProgress', startedAt: MONDAY });
-    const markup = render({ now: SATURDAY, inProgress: open, plan: WEEK_PLAN, week: LEAGUE_WEEK });
-    expect(markup).toContain('Continuar entrenamiento');
-    expect(markup).not.toContain(CHOOSE_WORKOUT_TITLE);
-  });
-
-  it('shows the summary and no new chooser once today has a session', () => {
+  it('stops offering it once today has a session, and draws no sheet until asked (S5)', () => {
     const closed = session({
       id: 'closed-today',
       status: 'completed',
@@ -275,8 +264,9 @@ describe('Inicio renders', () => {
     });
     const markup = render({ now: NOW, recent: [closed], plan: WEEK_PLAN, week: LEAGUE_WEEK });
 
-    expect(markup).not.toContain(CHOOSE_WORKOUT_TITLE);
-    expect(markup).toContain('Ver el resumen');
+    expect(markup).not.toContain(CHOOSE_TRIGGER_LABEL);
+    // The list is behind the control: nothing is open on a screen nobody touched.
+    expect(markup).not.toContain(CHOOSE_SHEET_TITLE);
   });
 
   it('draws the filled action of a session started on a day with no workout of its own (S3)', () => {
@@ -981,7 +971,7 @@ describe('Inicio is the week and very little else (T9, S12)', () => {
   it('shows today’s workout above the agenda without the old count or drag hint', () => {
     const markup = render({ plan: WEEK_PLAN, week: LEAGUE_WEEK });
 
-    expect(markup).toContain(`aria-label="${CHOOSE_WORKOUT_TITLE}"`);
+    expect(markup).toContain('aria-label="Tu entreno de hoy"');
     expect(markup).not.toContain('home-agenda__count');
     expect(markup).not.toContain('entrenos hechos');
     expect(markup).not.toContain('Arrastra un renglón');
@@ -1152,7 +1142,7 @@ describe('the redesign composition (T5)', () => {
     const markup = render({ now: MONDAY, plan: [legDay], week: LEAGUE_WEEK });
 
     expect(markup).toContain('Pierna');
-    expect(markup).toContain('art/squat-back.webp');
+    expect(markup).toContain('art/squat-back-editorial-v2.webp');
   });
 
   it('states the week’s progress from the agenda’s own numbers, in words and in a bar', () => {

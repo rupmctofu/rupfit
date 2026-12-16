@@ -1,8 +1,36 @@
 /**
- * A workout's set list: prescription, editable reps, and completed sets.
- * The pinned action in SessionScreen registers the current set; everything optional
- * (load context, effort, exercise swaps and shortcuts) lives in one disclosure.
+ * One exercise card of the session sheet (§7.2): the prescription as figures (planned sets and
+ * target reps at the rep numeral), the load once it is decided, the two compare tiles while it
+ * is not, the one-line reason, the set rows, and the last-six-sessions strip at the end as
+ * context. The strip steps aside while a set row is being filled; `stripBars` below still
+ * computes it either way.
+ *
+ * The card is composed here rather than in `src/design-system`, exactly as that library
+ * documents: the page container and its state machine belong to the screen. Everything
+ * visual comes from a component or a token; the only numbers this file decides are the
+ * bar heights of the strip, which are data.
+ *
+ * The head — artwork, name, muscle and material — is drawn only when the screen's hero is not
+ * already naming this exercise: the card on screen defers its identity to the hero, and a
+ * slide slid halfway into view (or a finished session, where the hero is gone) still names
+ * itself.
+ *
+ * Read-only when it is not the card on screen: a card you swiped away from still shows
+ * its sets, but nothing on it can be confirmed by accident.
+ *
+ * The open row shows the two numbers the owner is looking at — the reps it is counting
+ * and the weight on the bar — and the screen's pinned bar registers them
+ * (`Registrar serie`). The row has no confirm of its own: that button is the bar's, in
+ * every state, so the screen never shows two accent fills and nothing has to be
+ * dismissed between sets.
+ *
+ * A **confirmed** row can be held for 500 ms to be corrected (odd/tasks/edit-set.md S2).
+ * The gesture is read by `HoldableRow` below, which wraps the row and adds no control of
+ * its own; the rule lives in `editSet.ts`. While one row is open in the editor the card is
+ * read-only (`interactive` false): the row being corrected is the only thing that answers,
+ * and the sheet never shows two weight pads at once.
  */
+
 import { useCallback, useEffect, useRef } from 'react';
 import type { Exercise, ExercisePrescription } from '../../core/domain';
 import type { ExerciseState, SetEntry } from '../../core/session/model';
@@ -11,8 +39,7 @@ import type { PlainRecommendation } from '../../core/session/model';
 import {
   Card,
   Chip,
-  DISCOMFORT_OPTIONS,
-  EFFORT_OPTIONS,
+  CompareTile,
   Icon,
   SectionLabel,
   SetEditor,
@@ -39,6 +66,7 @@ import {
   formatEffort,
   formatMinutes,
   formatWeight,
+  setsAndWork,
   spanishDecimals,
   targetLine,
   type DiscomfortChip,
@@ -103,9 +131,6 @@ export interface ExerciseCardProps {
   readonly onCorrectSet?: ((slot: number) => void) | undefined;
   /** The set this card has open in the editor, if any. */
   readonly editing?: EditingSet | undefined;
-  /** Extra controls and context start collapsed while logging. */
-  readonly extraOptions?: React.ReactNode;
-  readonly onRepeatPrevious?: (() => void) | undefined;
 }
 
 /**
@@ -319,7 +344,13 @@ function setRowFor(
       {...(isActive
         ? {
             reps: props.draft.reps,
+            effort: props.draft.effort,
+            discomfort: props.draft.discomfort,
+            showDiscomfort: props.draft.showDiscomfort,
             onRepsChange: props.onRepsChange,
+            onEffortChange: props.onEffortChange,
+            onDiscomfortChange: props.onDiscomfortChange,
+            onShowDiscomfort: props.onShowDiscomfort,
           }
         : {})}
     />
@@ -396,6 +427,8 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
 
   const targetReps = exercise.recommendation?.suggestedTargetReps ?? prescription.repRange.lowerBound;
   const decided = exercise.decision !== null;
+  const firstTime = previous === null;
+  const previousEffort = formatEffort(previous?.effort ?? null);
   // A timed block has no reps to claim (format.ts `workOf`): its figure is the minutes the
   // plan prescribes, and the label says so instead of pretending it counted anything.
   const timedSeconds = prescription.durationSeconds;
@@ -414,6 +447,7 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
   // `Confirmar` and the chips state. It comes back while the weight is still to be decided
   // (no set row can be open then) and again once every set of the exercise is answered.
   // Only the render is decided here: the bars keep being computed the same way.
+  const showHistoryStrip = activeSlot === null && props.editing === undefined;
 
   const slots: number[] = [];
   for (let slot = 1; slot <= prescription.sets; slot += 1) slots.push(slot);
@@ -477,57 +511,72 @@ export function ExerciseCard(props: ExerciseCardProps): React.ReactElement {
           {substitutionNote(props.substitutedFromName)}
         </p>
       )}
-      {figures}
+      {decided ? (
+        <div className="session-card__prescription">
+          <div className="session-card__load">
+            <WeightSummary
+              weight={formatWeight(draft.weightKg)}
+              targetLine={targetLine(prescription)}
+              onDecrement={interactive ? () => props.onWeightStep(-1) : undefined}
+              onIncrement={interactive ? () => props.onWeightStep(1) : undefined}
+              onEdit={interactive ? props.onEditWeight : undefined}
+            />
+          </div>
+          {figures}
+        </div>
+      ) : (
+        <div className="ds-stack">
+          {figures}
+          {firstTime ? null : (
+            <div className="session-card__compare">
+              <CompareTile
+                label="Última vez"
+                value={formatWeight(previous?.weightKg ?? 0)}
+                unit="kg"
+                caption={`${previous?.sets ?? 0} × ${previous?.reps ?? 0}${
+                  previousEffort === null ? '' : ` · ${previousEffort}`
+                }`}
+              />
+              <CompareTile
+                label="Peso de hoy"
+                value={todayWeightKg === null ? '—' : formatWeight(todayWeightKg)}
+                unit="kg"
+                caption={setsAndWork(prescription, targetReps)}
+                today
+              />
+            </div>
+          )}
+          {reason === null ? null : <p className="ds-body">{reason}</p>}
+          {exercise.recommendation !== null && exercise.recommendation.basedOnSessions === 0 ? (
+            <p className="ds-meta">La primera recomendación real llegará en la próxima sesión.</p>
+          ) : null}
+          <p className="ds-caption">{targetLine(prescription)}</p>
+        </div>
+      )}
+
+      <hr className="ds-hairline" />
+
+      {/* The work comes before the context: the set rows are what the thumb touches, and the
+          six-session strip is reference nobody acts on mid-set. */}
       <div className="session-card__sets">
         {slots.map((slot) => setRowFor(slot, entryAt(exercise, slot), props, targetReps, activeSlot, best))}
       </div>
 
-      {!interactive ? null : (
-        <details className="session-card__more">
-          <summary className="ds-caption">Opciones del ejercicio</summary>
-          <div className="session-card__extras">
-            {activeSlot === null ? null : (
-              <>
-                <WeightSummary
-                  weight={formatWeight(draft.weightKg)}
-                  targetLine={targetLine(prescription)}
-                  onDecrement={() => props.onWeightStep(-1)}
-                  onIncrement={() => props.onWeightStep(1)}
-                  onEdit={props.onEditWeight}
-                />
-                <div className="ds-set__chips" role="group" aria-label="Esfuerzo y molestias">
-                  {EFFORT_OPTIONS.map((option) => (
-                    <Chip key={option} label={`Esfuerzo: ${option}`} pressed={draft.effort === option}
-                      onClick={() => props.onEffortChange(draft.effort === option ? null : option)}>
-                      {option}
-                    </Chip>
-                  ))}
-                  {draft.showDiscomfort || draft.discomfort !== null ? DISCOMFORT_OPTIONS.map((option) => (
-                    <Chip key={option} label={`Molestia: ${option}`} tone="danger" pressed={draft.discomfort === option}
-                      onClick={() => props.onDiscomfortChange(draft.discomfort === option ? null : option)}>
-                      {option}
-                    </Chip>
-                  )) : <Chip onClick={props.onShowDiscomfort}>Añadir molestia</Chip>}
-                </div>
-                <TextButton onClick={props.onSkipRemaining}>Saltar series pendientes</TextButton>
-              </>
-            )}
-            {props.onSuggestAlternative === undefined ? null : (
-              <TextButton onClick={props.onSuggestAlternative}>Cambiar ejercicio</TextButton>
-            )}
-            {previous === null ? null : (
-              <p className="ds-caption">{`Última vez: ${formatWeight(previous.weightKg)} kg × ${previous.reps}`}</p>
-            )}
-            {props.onRepeatPrevious === undefined || previous === null ? null : (
-              <TextButton onClick={props.onRepeatPrevious}>{`Repetir ${formatWeight(previous.weightKg)} kg`}</TextButton>
-            )}
-            {activeSlot === null ? <p className="ds-caption">{targetLine(prescription)}</p> : null}
-            {reason === null ? null : <p className="ds-caption">{reason}</p>}
-            {bars.length === 0 ? null : <HistoryStrip bars={bars} sets={prescription.sets} />}
-            {props.extraOptions}
-          </div>
-        </details>
+      {interactive && activeSlot !== null ? (
+        <TextButton onClick={props.onSkipRemaining}>Saltar el resto</TextButton>
+      ) : null}
+
+      {/* The busy-machine path (S4): a secondary action, never a second primary fill. */}
+      {props.onSuggestAlternative === undefined ? null : (
+        <TextButton onClick={props.onSuggestAlternative}>Sugerir otro ejercicio</TextButton>
       )}
+
+      {showHistoryStrip && bars.length > 0 ? (
+        <>
+          <hr className="ds-hairline" />
+          <HistoryStrip bars={bars} sets={prescription.sets} />
+        </>
+      ) : null}
     </Card>
   );
 }

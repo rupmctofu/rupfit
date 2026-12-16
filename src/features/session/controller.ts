@@ -62,6 +62,7 @@ export const NO_JOURNAL: SessionJournal = {
 };
 
 export interface SessionDeps {
+  readonly sessionId?: string | undefined;
   readonly storage: StoragePort;
   readonly clock: Clock;
   readonly journal?: SessionJournal | undefined;
@@ -345,7 +346,13 @@ export function createSessionMachine(deps: SessionDeps): SessionMachine {
     publish({ phase: 'loading', error: null, rejection: null });
     try {
       const inProgress = await storage.sessions.inProgress();
-      const stored = inProgress ?? (await storage.sessions.nextScheduledOnOrAfter(startOfDay(deps.clock.now())));
+      // Always preserve the one live workout. Otherwise land on the just-selected
+      // scheduled ID, not an earlier routine the owner browsed and left empty.
+      const requested = inProgress !== undefined || deps.sessionId === undefined
+        ? undefined : await storage.sessions.byId(deps.sessionId);
+      const stored = inProgress ?? (deps.sessionId === undefined
+        ? await storage.sessions.nextScheduledOnOrAfter(startOfDay(deps.clock.now()))
+        : requested?.status === 'scheduled' ? requested : undefined);
       if (stored === undefined) {
         decided = new Set();
         return publish({

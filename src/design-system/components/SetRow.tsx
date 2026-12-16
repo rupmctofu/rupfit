@@ -4,7 +4,7 @@
  *
  * Two taps confirm a set: the rep count, then the confirm target. Effort and
  * discomfort are optional and never block confirmation, and an unanswered set looks
- * unanswered (`sin esfuerzo`), never defaulted.
+ * without an effort label, never defaulted.
  *
  * Feedback is visual because iOS exposes no vibration API (§6.3): a confirmed row
  * changes in three ways at once — the word `COMPLETADA` in its accessible name, a
@@ -272,14 +272,10 @@ export function SetRow(props: SetRowProps): React.ReactElement {
                 {discomfort}
               </Chip>
             ) : null}
-            {state === 'confirmed' || state === 'corrected' ? (
-              effort == null ? (
-                <Chip>sin esfuerzo</Chip>
-              ) : (
-                <Chip tone={EFFORT_TONE[effort]} dot>
-                  {effort}
-                </Chip>
-              )
+            {(state === 'confirmed' || state === 'corrected') && effort != null ? (
+              <Chip tone={EFFORT_TONE[effort]} dot>
+                {effort}
+              </Chip>
             ) : null}
             {state === 'skipped' ? <Chip tone="warning">saltada</Chip> : null}
             {state === 'pending' ? (

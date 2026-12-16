@@ -25,6 +25,18 @@ import {
 /** The sheet's own route. The session reads from the store; the id is not in the hash. */
 export const SESSION_HASH = '#/sesion';
 
+export function sessionHash(id: string): string {
+  return SESSION_HASH + '/id/' + encodeURIComponent(id);
+}
+
+export function sessionTargetOf(hash: string): string | undefined {
+  const expected = SESSION_HASH + '/id/';
+  if (!hash.startsWith(expected)) return undefined;
+  const tail = hash.slice(expected.length);
+  if (!tail || tail.length > 200 || tail.includes('/')) return undefined;
+  try { return decodeURIComponent(tail); } catch { return undefined; }
+}
+
 /**
  * How many stored sessions the start reads. The rotation needs the last closed one and
  * the engine wants each exercise's recent outcomes; twelve sessions is several weeks of
@@ -66,8 +78,8 @@ export function createIdFactory(): IdFactory {
   };
 }
 
-function navigateToSession(): void {
-  window.location.hash = SESSION_HASH;
+function navigateToSession(href: string): void {
+  window.location.hash = href;
 }
 
 /** Everything a start reads, in one place, so a failure is one failure. */
@@ -123,7 +135,7 @@ export async function runStart(deps: StartDeps, planDayId: string | null = null)
   }
 
   if (decision.kind === 'resume' || decision.kind === 'open') {
-    navigate(SESSION_HASH);
+    navigate(sessionHash(decision.sessionId));
     return { kind: 'opened', sessionId: decision.sessionId, created: false };
   }
 
@@ -133,7 +145,7 @@ export async function runStart(deps: StartDeps, planDayId: string | null = null)
     return { kind: 'failed', failure: 'write', message: START_COPY.createFailed };
   }
 
-  navigate(SESSION_HASH);
+  navigate(sessionHash(decision.built.session.id));
   return { kind: 'opened', sessionId: decision.built.session.id, created: true };
 }
 
@@ -209,9 +221,8 @@ export function useStartSession(deps: StartDeps): StartActionState {
     [storage, clock, onNavigate, newId],
   );
 
-  const dismiss = useCallback(() => setNotice(null), []);
-
   const retry = useCallback(() => start(lastRequest.current), [start]);
+  const dismiss = useCallback(() => setNotice(null), []);
 
   return { busy, notice, start, retry, dismiss };
 }
