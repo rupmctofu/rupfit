@@ -54,7 +54,7 @@
  */
 
 import { ActiveSetEntry, SetProgress } from './EditorialWorkout';
-import { dayFocus, formatDayName } from '../home/format';
+import { routineDisplayName } from '../home/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Discomfort, Effort, Exercise } from '../../core/domain';
 import {
@@ -1215,7 +1215,7 @@ const terminal = screenState === 'finished' || screenState === 'partial';
     setSwapping(null);
     substitute(swapping.exerciseSessionId, picked);
   };
-  const focusLabel = dayFocus(session.dayNameSnapshot) ?? formatDayName(session.dayNameSnapshot);
+  const focusLabel = routineDisplayName(session.dayNameSnapshot);
   const currentDraft = exercise === null ? null : draftFor(exercise);
   const knownWeight = exercise === null || currentDraft === null ? null
     : enteredWeights[exercise.id] === true || exercise.usedWeightKg !== null ||

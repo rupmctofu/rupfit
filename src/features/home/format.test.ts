@@ -23,6 +23,7 @@ import {
   formatWeekdayName,
   formatWeekOf,
   greeting,
+  routineDisplayName,
 } from './format';
 
 /** Wednesday 8 November 2023, 09:00 local — the instant the artboards draw. */
@@ -128,5 +129,18 @@ describe('counts', () => {
     expect(formatSetProgress(14, 15)).toBe('14 de 15 series');
     expect(formatSetProgress(2, 2)).toBe('2 de 2 series');
     expect(formatSetProgress(1, 3)).toBe('1 de 3 series');
+  });
+});
+
+describe('routineDisplayName', () => {
+  it.each([
+    ['SENTADILLA / PIERNA', 'Sentadilla'],
+    ['PRESS BANCA / EMPUJE', 'Press banca'],
+    ['PESO MUERTO / TRACCIÓN', 'Peso muerto'],
+    ['MOVILIDAD Y CORE', 'Movilidad'],
+    ['TORSO A', 'Press banca'],
+    ['MI RUTINA / OTRA', 'Mi rutina / Otra'],
+  ])('shows %s as %s without renaming the stored plan', (stored, title) => {
+    expect(routineDisplayName(stored)).toBe(title);
   });
 });

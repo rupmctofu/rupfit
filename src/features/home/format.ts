@@ -148,3 +148,25 @@ export function formatExerciseCount(count: number): string {
 export function formatSetProgress(done: number, prescribed: number): string {
   return `${done} de ${prescribed} series`;
 }
+
+/** Short display names for built-in routines. Stored names stay unchanged. */
+export function routineDisplayName(name: string): string {
+  const title = formatDayName(name);
+  switch (title.toLocaleLowerCase('es')) {
+    case 'sentadilla / pierna':
+    case 'pierna':
+      return 'Sentadilla';
+    case 'press banca / empuje':
+    case 'torso a':
+      return 'Press banca';
+    case 'peso muerto / tracción':
+    case 'torso b':
+      return 'Peso muerto';
+    case 'movilidad y core':
+    case 'movilidad + core':
+    case 'preparación fútbol':
+      return 'Movilidad';
+    default:
+      return title;
+  }
+}

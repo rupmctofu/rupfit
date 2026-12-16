@@ -3,23 +3,22 @@ import type { PlanDay } from '../../storage';
 import { planDayIdOfRole } from '../week/week';
 import { ExerciseIllustration } from '../session/ExerciseIllustration';
 import type { StartNotice } from '../session/startSession';
-import { formatDayName } from './format';
+import { routineDisplayName } from './format';
 import { dayArtworkOf } from './todayArtwork';
 import './editorial.css';
 
 type RoutineRole = 'leg' | 'upperA' | 'upperB' | 'prep';
 const TYPES = [
-  { role: 'leg', number: '01', label: 'Pierna', lift: 'Sentadilla' },
-  { role: 'upperA', number: '02', label: 'Empuje', lift: 'Press banca' },
-  { role: 'upperB', number: '03', label: 'Tracción', lift: 'Peso muerto' },
-  { role: 'prep', number: '04', label: 'Movilidad + core', lift: 'Movilidad + core' },
+  { role: 'leg', lift: 'Sentadilla' },
+  { role: 'upperA', lift: 'Press banca' },
+  { role: 'upperB', lift: 'Peso muerto' },
+  { role: 'prep', lift: 'Movilidad' },
 ] as const;
 
 export interface EditorialRoutine {
   readonly day: PlanDay;
   readonly role: RoutineRole | null;
   readonly title: string;
-  readonly kicker: string | null;
 }
 
 /** Never rewrite a plan: the mosaic is only a projection of the stored routine IDs. */
@@ -32,8 +31,7 @@ export function editorialRoutines(plan: readonly PlanDay[]): readonly EditorialR
     return {
       day, role: type?.role ?? null,
       // Standard names are short, actual routines edited/renamed keep the owner's wording.
-      title: type?.lift ?? formatDayName(day.name),
-      kicker: type === undefined ? null : type.role === 'prep' ? 'Opcional' : type.number + ' / ' + type.label,
+      title: type?.lift ?? routineDisplayName(day.name),
     };
   });
 }
@@ -64,7 +62,6 @@ function RoutineTile({ routine, isFeatured, recommend, busy, onStart }: {
         <ExerciseIllustration illustration={art.illustration} label={art.label} />
       </span>}
       <span className="editorial-tile__copy">
-        {routine.kicker === null ? null : <span className="editorial-eyebrow">{routine.kicker}</span>}
         <span className="editorial-tile__title">{routine.title}</span>
       </span>
       {recommend ? <span className="editorial-tile__recommend">Sugerida</span> : null}
@@ -115,7 +112,7 @@ export function EditorialHome({
         </div>
       ) : (
         <button type="button" className="editorial-tile editorial-tile--featured editorial-tile--resume" onClick={onResume}>
-          <span className="editorial-tile__copy"><span className="editorial-eyebrow">{formatDayName(openWorkout)}</span>
+          <span className="editorial-tile__copy"><span className="editorial-eyebrow">{routineDisplayName(openWorkout)}</span>
             <span className="editorial-tile__title">Continuar entreno</span></span>
           <Icon name="chevronRight" className="editorial-tile__arrow" size={22} />
         </button>
