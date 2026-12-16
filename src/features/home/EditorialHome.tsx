@@ -21,19 +21,38 @@ export interface EditorialRoutine {
   readonly title: string;
 }
 
-/** Never rewrite a plan: the mosaic is only a projection of the stored routine IDs. */
-export function editorialRoutines(plan: readonly PlanDay[]): readonly EditorialRoutine[] {
-  const special = new Map(
-    TYPES.map((type) => [planDayIdOfRole(plan, type.role), type] as const).filter(([id]) => id !== null),
+/**
+ * Older and current copies can coexist in a synced plan. Show one start button
+ * per built-in routine without modifying rows, prescriptions or past sessions.
+ */
+export function editorialRoutines(
+  plan: readonly PlanDay[], suggested: string | null = null,
+): readonly EditorialRoutine[] {
+  const available = plan.filter((day) => day.items.length !== 0)
+    .toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const canonical = new Map(
+    TYPES.map((type) => [type.role, planDayIdOfRole(available, type.role)] as const),
   );
-  return plan.filter((day) => day.items.length !== 0).toSorted((a, b) => a.order - b.order).map((day) => {
-    const type = special.get(day.id);
-    return {
-      day, role: type?.role ?? null,
-      // Standard names are short, actual routines edited/renamed keep the owner's wording.
-      title: type?.lift ?? routineDisplayName(day.name),
-    };
-  });
+  const priorityOf = (routine: EditorialRoutine): number => {
+    if (routine.day.id === suggested) return 2;
+    return routine.role !== null && canonical.get(routine.role) === routine.day.id ? 1 : 0;
+  };
+  const builtIn = new Map<RoutineRole, EditorialRoutine>();
+  const custom: EditorialRoutine[] = [];
+  for (const day of available) {
+    const title = routineDisplayName(day.name);
+    const type = TYPES.find((entry) => canonical.get(entry.role) === day.id || entry.lift === title);
+    const routine = { day, role: type?.role ?? null, title: type?.lift ?? title };
+    if (type === undefined) {
+      custom.push(routine);
+      continue;
+    }
+    const previous = builtIn.get(type.role);
+    if (previous === undefined || priorityOf(routine) > priorityOf(previous)) {
+      builtIn.set(type.role, routine);
+    }
+  }
+  return [...builtIn.values(), ...custom].toSorted((a, b) => a.day.order - b.day.order);
 }
 export function featuredRoutine(
   routines: readonly EditorialRoutine[], suggested: string | null,
@@ -83,7 +102,7 @@ export function EditorialHome({
   readonly onResume: () => void;
   readonly lostData: boolean;
 }): React.ReactElement {
-  const routines = editorialRoutines(plan);
+  const routines = editorialRoutines(plan, suggested);
   const featured = featuredRoutine(routines, suggested);
   return (
     <div className="editorial-home">
